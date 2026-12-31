@@ -62,6 +62,7 @@ COLUMNS = {
         "project_id",
         "version",
         "allowed_aliases",
+        "hourly_microusd",
         "daily_microusd",
         "monthly_microusd",
         "requests_per_minute",

@@ -132,6 +132,7 @@ class IssueIn(In):
     owner: str = Field(max_length=128)
     days: int
     allowed_aliases: list[str] | None = None
+    hourly_microusd: int | None = Field(default=None, ge=0)
     daily_microusd: int | None = Field(default=None, ge=0)
 
 
@@ -141,6 +142,14 @@ class RotateIn(In):
 
 class ReasonIn(In):
     reason: str = Field(max_length=500)
+
+
+class KeyLimitsIn(ReasonIn):
+    """兩個額度都必填；null 表示只受硬上限約束。"""
+
+    hourly_microusd: int | None = Field(ge=0)
+    daily_microusd: int | None = Field(ge=0)
+    base_version: int
 
 
 class ChangeIn(ReasonIn):
@@ -277,7 +286,9 @@ def admin_app(ctl: ControlService) -> FastAPI:
         return ctl.audited(
             s.username,
             "key_issued",
-            lambda: ctl.issue_key(s, b.project_id, b.owner, b.days, b.allowed_aliases, b.daily_microusd),
+            lambda: ctl.issue_key(
+                s, b.project_id, b.owner, b.days, b.allowed_aliases, b.daily_microusd, b.hourly_microusd
+            ),
             target=b.project_id,
         )
 
@@ -285,6 +296,16 @@ def admin_app(ctl: ControlService) -> FastAPI:
     def rotate(public_id: str, b: RotateIn, s: W):
         return ctl.audited(
             s.username, "key_rotated", lambda: ctl.rotate_key(s, public_id, b.overlap_hours), target=public_id
+        )
+
+    @app.post("/admin/v1/keys/{public_id}/limits")
+    def key_limits(public_id: str, b: KeyLimitsIn, s: W):
+        limits = {"hourly_microusd": b.hourly_microusd, "daily_microusd": b.daily_microusd}
+        return ctl.audited(
+            s.username,
+            "key_limits",
+            lambda: ctl.set_key_limits(s, public_id, limits, b.base_version, b.reason),
+            target=public_id,
         )
 
     @app.post("/admin/v1/keys/{public_id}/revoke")

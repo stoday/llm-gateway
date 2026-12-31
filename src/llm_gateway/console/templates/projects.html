@@ -10,22 +10,23 @@
   <h2>{{ p.name }} <small>{{ p.id }}</small></h2>
   <div class="scroll"><table>
     <thead><tr><th>項目</th><th class="num">專案額度</th><th class="num">硬上限</th><th class="num">有效上限</th><th class="num">已用（含預留）</th></tr></thead>
-    <tbody>{% for f in ("daily_microusd", "monthly_microusd", "requests_per_minute", "concurrency") %}
+    <tbody>{% for f in ("hourly_microusd", "daily_microusd", "monthly_microusd", "requests_per_minute", "concurrency") %}
       <tr><td>{{ f|limit }}</td><td class="num">{{ value(f, p.settings[f]) }}</td><td class="num">{{ value(f, p.hard[f]) }}</td><td class="num"><b>{{ value(f, p.effective[f]) }}</b></td>
-      <td class="num">{% if f == "daily_microusd" %}{{ p.used_today|usd }}{% elif f == "monthly_microusd" %}{{ p.used_month|usd }}{% endif %}</td></tr>
+      <td class="num">{% if f == "hourly_microusd" %}{{ p.used_hour|usd }}{% elif f == "daily_microusd" %}{{ p.used_today|usd }}{% elif f == "monthly_microusd" %}{{ p.used_month|usd }}{% endif %}</td></tr>
     {% endfor %}</tbody></table></div>
   <p>可用模型：{% for a in p.settings.allowed_aliases %}<code>{{ a }}</code> {% else %}無{% endfor %}</p>
   {% if editor %}
   <details><summary>調整額度與模型</summary>
   <form method="post" action="/projects/{{ p.id }}/quota" class="grid">
     {{ csrf(user) }}<input type="hidden" name="base" value="{{ p.settings.version }}"><input type="hidden" name="idem" value="{{ new_idem() }}">
+    <label>每小時金額（US$）<input name="hourly" inputmode="decimal" value="{{ p.settings.hourly_microusd|money_input }}"></label>
     <label>每日金額（US$）<input name="daily" inputmode="decimal" value="{{ p.settings.daily_microusd|money_input }}"></label>
     <label>每月金額（US$）<input name="monthly" inputmode="decimal" value="{{ p.settings.monthly_microusd|money_input }}"></label>
     <label>每分鐘請求數<input name="rpm" inputmode="numeric" value="{{ p.settings.requests_per_minute if p.settings.requests_per_minute is not none }}"></label>
     <label>並行數<input name="concurrency" inputmode="numeric" value="{{ p.settings.concurrency if p.settings.concurrency is not none }}"></label>
     <fieldset><legend>可用模型</legend>{% for a in d.aliases|map(attribute="alias")|unique %}<label class="check"><input type="checkbox" name="aliases" value="{{ a }}"{% if a in p.settings.allowed_aliases %} checked{% endif %}>{{ a }}</label>{% endfor %}</fieldset>
     {{ reason() }}
-    <p class="muted">欄位留白表示只受硬上限約束。調降立即生效，放寬須由第二人核准。</p>
+    <p class="muted">欄位留白表示只受硬上限約束。額度調降或放寬都立即生效，但不得超過硬上限。增加可用模型須由第二人核准。每小時金額以最近 60 分鐘滾動計算。</p>
     <button>檢視變更</button>
   </form></details>
   {% endif %}

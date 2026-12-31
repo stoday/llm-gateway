@@ -13,6 +13,8 @@ from ..common.errors import GatewayError
 from ..common.money import day_and_month, next_day_start
 from .identity import Identity, Session, forbidden
 from .service import (
+    KEY_LIMIT_FIELDS,
+    QUOTA_FIELDS,
     AuthorizationService,
     Usage,
     audit,
@@ -23,8 +25,6 @@ from .service import (
     soft_limits,
     suspend,
 )
-
-QUOTA_FIELDS = ("daily_microusd", "monthly_microusd", "requests_per_minute", "concurrency")
 
 
 def bad(code, message, param=None):
@@ -62,14 +62,15 @@ class ControlService:
             raise
 
     # ---- 虛擬金鑰 ----
-    def issue_key(
-        self, s: Session, project_id, owner, days, allowed_aliases=None, daily=None, rotated_from=None
-    ):
+    def issue_key(self, s: Session, project_id, owner, days, allowed_aliases=None, daily=None, hourly=None):
         s.require("project_admin", project=project_id)
         if not 1 <= days <= 365:
             raise bad("invalid_expiry", "有效天數須為 1 至 365。", "days")
         if not owner.strip():
             raise bad("invalid_owner", "必須填寫擁有者。", "owner")
+        limits = {"hourly_microusd": hourly, "daily_microusd": daily}
+        policy, _ = self.authz.policy()
+        self._hard_check(policy.credential_limits.model_dump(), limits, KEY_LIMIT_FIELDS)
         now = self.now()
         with self.pool.connection() as conn:
             settings = current_settings(conn, project_id)
@@ -85,24 +86,25 @@ class ControlService:
                 owner,
                 now + timedelta(days=days),
                 allowed_aliases,
-                daily,
-                rotated_from,
+                limits,
+                None,
             )
 
     @staticmethod
-    def _insert_key(conn, s, now, project_id, owner, expires, aliases, daily, rotated_from) -> dict:
+    def _insert_key(conn, s, now, project_id, owner, expires, aliases, limits, rotated_from) -> dict:
         public_id = f"vk_{secrets.token_hex(8)}"
         secret = secrets.token_hex(32)
         conn.execute(
-            "INSERT INTO credentials (public_id,digest,project_id,owner,allowed_aliases,daily_microusd,"
-            "created_by,created_at,expires_at,rotated_from) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            "INSERT INTO credentials (public_id,digest,project_id,owner,allowed_aliases,hourly_microusd,"
+            "daily_microusd,created_by,created_at,expires_at,rotated_from)"
+            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (
                 public_id,
                 digest_secret(secret),
                 project_id,
                 owner,
                 aliases,
-                daily,
+                *(limits[f] for f in KEY_LIMIT_FIELDS),
                 s.username,
                 now,
                 expires,
@@ -117,7 +119,7 @@ class ControlService:
             "ok",
             project_id=project_id,
             target=public_id,
-            after={"owner": owner, "expires_at": expires.isoformat(), "rotated_from": rotated_from},
+            after={"owner": owner, "expires_at": expires.isoformat(), "rotated_from": rotated_from} | limits,
         )
         return {
             "public_id": public_id,
@@ -148,12 +150,48 @@ class ControlService:
                 old["owner"],
                 now + (old["expires_at"] - old["created_at"]),
                 old["allowed_aliases"],
-                old["daily_microusd"],
+                {f: old[f] for f in KEY_LIMIT_FIELDS},
                 public_id,
             )
             cutoff = min(old["expires_at"], now + timedelta(hours=overlap_hours))
             conn.execute("UPDATE credentials SET expires_at=%s WHERE public_id=%s", (cutoff, public_id))
             return fresh | {"old_expires_at": cutoff.isoformat()}
+
+    def set_key_limits(self, s: Session, public_id: str, limits: dict, base_version: int, reason: str):
+        """調整單把虛擬金鑰的額度，立即生效；不得超過簽署政策的硬上限。"""
+        self._need_reason(reason)
+        policy, _ = self.authz.policy()
+        hard = policy.credential_limits.model_dump()
+        self._hard_check(hard, limits, KEY_LIMIT_FIELDS)
+        now = self.now()
+        with self.pool.connection() as conn:
+            old = self._key(conn, s, public_id, "project_admin")
+            if old["revoked_at"] or old["expires_at"] <= now:
+                raise conflict("此虛擬金鑰已失效，無法調整額度。", "key_inactive")
+            if old["limits_version"] != base_version:
+                raise conflict()
+            before = {f: old[f] for f in KEY_LIMIT_FIELDS}
+            if self._raises(hard, before, limits, KEY_LIMIT_FIELDS):
+                self._need_external(conn)
+            conn.execute(
+                "UPDATE credentials SET hourly_microusd=%s, daily_microusd=%s, limits_version=limits_version+1"
+                " WHERE public_id=%s",
+                (*(limits[f] for f in KEY_LIMIT_FIELDS), public_id),
+            )
+            audit(
+                conn,
+                now,
+                s.username,
+                "key_limits",
+                "applied",
+                project_id=old["project_id"],
+                target=public_id,
+                reason=reason,
+                before=before,
+                after=limits,
+                policy_version=policy.version,
+            )
+        return {"public_id": public_id, "limits_version": base_version + 1} | limits
 
     def revoke_key(self, s: Session, public_id: str, reason: str):
         self._need_reason(reason)
@@ -180,9 +218,9 @@ class ControlService:
             raise bad("reason_required", "請填寫至少 4 個字的理由。", "reason")
 
     # ---- 變更與雙人覆核 ----
-    def _hard_check(self, policy, project_id, payload) -> None:
-        hard = policy.project_hard(project_id).model_dump()
-        for f in QUOTA_FIELDS:
+    @staticmethod
+    def _hard_check(hard: dict, payload: dict, fields) -> None:
+        for f in fields:
             v = payload.get(f)
             if v is None:
                 continue
@@ -192,15 +230,19 @@ class ControlService:
                 raise bad("hard_limit_exceeded", f"超出硬性上限 {hard[f]}，變更已拒絕。", f)
 
     @staticmethod
-    def _tightens(policy, project_id, old: dict, payload: dict) -> bool:
-        hard = policy.project_hard(project_id).model_dump()
-
+    def _raises(hard: dict, old: dict, payload: dict, fields) -> bool:
         def eff(d, f):
             return hard[f] if d.get(f) is None else min(hard[f], d[f])
 
-        return set(payload["allowed_aliases"]) <= set(old["allowed_aliases"]) and all(
-            eff(payload, f) <= eff(old, f) for f in QUOTA_FIELDS
-        )
+        return any(eff(payload, f) > eff(old, f) for f in fields)
+
+    @staticmethod
+    def _adds_models(old: dict, payload: dict) -> bool:
+        return not set(payload["allowed_aliases"]) <= set(old["allowed_aliases"])
+
+    def _need_external(self, conn) -> None:
+        if not self._external_verified(conn):
+            raise conflict("外部用量未驗證，暫時禁止調升額度。", "external_unverified")
 
     def _external_verified(self, conn) -> bool:
         hb = conn.execute("SELECT detail FROM heartbeats WHERE component='monitor'").fetchone()
@@ -278,7 +320,8 @@ class ControlService:
         old = current_settings(conn, pid)
         if old is None:
             raise missing("查無專案。")
-        self._hard_check(policy, pid, payload)
+        hard = policy.project_hard(pid).model_dump()
+        self._hard_check(hard, payload, QUOTA_FIELDS)
         if str(old["version"]) != base:
             raise conflict()
         known = {r["alias"] for r in conn.execute("SELECT alias FROM active_aliases")}
@@ -287,9 +330,12 @@ class ControlService:
         ) <= known | set(old["allowed_aliases"]):
             raise bad("unknown_alias", "包含未登錄的模型別名。", "allowed_aliases")
         before = soft_limits(old) | {"allowed_aliases": old["allowed_aliases"]}
-        tight = self._tightens(policy, pid, old, payload)
-        if not tight:
+        # 額度在硬上限內可由專案管理者直接調整；只有增加可用模型需要第二人核准
+        raises, adds = self._raises(hard, old, payload, QUOTA_FIELDS), self._adds_models(old, payload)
+        if raises or adds:
             s.require("project_admin", project=pid)
+        if raises:
+            self._need_external(conn)
         notes = []
         day, _ = day_and_month(self.now(), policy.timezone)
         used = conn.execute(
@@ -299,20 +345,27 @@ class ControlService:
         ).fetchone()
         if used and payload["daily_microusd"] is not None and payload["daily_microusd"] < used["used"]:
             notes.append("新的每日額度低於今日已用加預留，將立即阻擋新請求。")
-        return pid, before, tight, notes
+        hourly = payload["hourly_microusd"]
+        if hourly is not None and hourly < self.authz.spent_last_hour(conn, "project", pid, self.now()):
+            notes.append("新的每小時額度低於近 60 分鐘已用加預留，將立即阻擋新請求。")
+        if adds:
+            notes.append("增加可用模型需要第二人核准，核准前整筆變更都不會生效。")
+        return pid, before, not adds, notes
 
     def _apply_quota(self, conn, actor, now, payload, base) -> None:
         old = current_settings(conn, payload["project_id"])
         if str(old["version"]) != base:
             raise conflict()
         conn.execute(
-            "INSERT INTO project_settings (project_id,version,allowed_aliases,daily_microusd,monthly_microusd,"
-            "requests_per_minute,concurrency,updated_by,updated_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            "INSERT INTO project_settings (project_id,version,allowed_aliases,hourly_microusd,daily_microusd,"
+            "monthly_microusd,requests_per_minute,concurrency,updated_by,updated_at)"
+            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (
                 payload["project_id"],
                 old["version"] + 1,
                 payload["allowed_aliases"],
-                *(payload[f] for f in QUOTA_FIELDS),
+                # 升級前送出的申請沒有每小時欄位，沿用現值
+                *(payload.get(f, old[f]) for f in QUOTA_FIELDS),
                 actor,
                 now,
             ),
@@ -466,10 +519,8 @@ class ControlService:
     def _apply(self, conn, c, policy, digest, now, reviewer) -> None:
         p, kind = c["payload"], c["kind"]
         if kind == "quota":
-            self._hard_check(policy, p["project_id"], p)
-            old = current_settings(conn, p["project_id"])
-            if not self._tightens(policy, p["project_id"], old, p) and not self._external_verified(conn):
-                raise conflict("外部用量未驗證，暫時禁止調升額度。", "external_unverified")
+            self._hard_check(policy.project_hard(p["project_id"]).model_dump(), p, QUOTA_FIELDS)
+            self._need_external(conn)
             self._apply_quota(conn, c["requester"], now, p, c["base_version"])
         elif kind == "alias_switch":
             cur = conn.execute(
@@ -906,6 +957,7 @@ class ControlService:
                         "settings": plain(st),
                         "hard": policy.project_hard(p["id"]).model_dump(),
                         "effective": self.authz.effective_limits(conn, policy, "project", p["id"]),
+                        "used_hour": self.authz.spent_last_hour(conn, "project", p["id"], now),
                         "used_today": self._counter(conn, "project", p["id"], day),
                         "used_month": self._counter(conn, "project", p["id"], month),
                     }
@@ -931,7 +983,8 @@ class ControlService:
         with self.pool.connection() as conn:
             rows = conn.execute(
                 "SELECT c.public_id, c.project_id, c.owner, c.allowed_aliases, c.created_at, c.expires_at,"
-                " c.revoked_at, c.last_used_at, c.rotated_from, coalesce((SELECT sum(coalesce(settled_microusd,"
+                " c.revoked_at, c.last_used_at, c.rotated_from, c.hourly_microusd, c.daily_microusd,"
+                " c.limits_version, coalesce((SELECT sum(coalesce(settled_microusd,"
                 " reserved_microusd)) FROM requests r WHERE r.credential_id=c.public_id),0)::bigint AS spent,"
                 " EXISTS (SELECT 1 FROM suspensions x WHERE x.scope_type='credential' AND x.scope_id=c.public_id"
                 " AND x.lifted_at IS NULL) AS suspended FROM credentials c"
@@ -952,7 +1005,12 @@ class ControlService:
             )
             if status in (None, state):
                 out.append(plain(r) | {"status": state})
-        return {"as_of": now.isoformat(), "keys": out}
+        try:
+            limits = self.authz.policy()[0].credential_limits.model_dump()
+            hard = {f: limits[f] for f in KEY_LIMIT_FIELDS}
+        except GatewayError:  # 政策失效時仍須能列出並撤銷金鑰
+            hard = None
+        return {"as_of": now.isoformat(), "keys": out, "hard": hard}
 
     def costs(self, s: Session) -> dict:
         s.require("observer", "operator", "project_admin", "reviewer", everything=True)

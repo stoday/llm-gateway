@@ -181,9 +181,19 @@ def current_settings(conn, project_id: str) -> dict | None:
     ).fetchone()
 
 
+# 專案與單把虛擬金鑰可自行設定的軟性額度，皆不得超過簽署政策的硬上限
+QUOTA_FIELDS = (
+    "hourly_microusd",
+    "daily_microusd",
+    "monthly_microusd",
+    "requests_per_minute",
+    "concurrency",
+)
+KEY_LIMIT_FIELDS = ("hourly_microusd", "daily_microusd")
+
+
 def soft_limits(settings: dict) -> dict:
-    keys = ("daily_microusd", "monthly_microusd", "requests_per_minute", "concurrency")
-    return {k: settings[k] for k in keys}
+    return {k: settings[k] for k in QUOTA_FIELDS}
 
 
 def monitor_problem(conn, now: datetime, policy: SecurityPolicy, digest: str) -> str | None:
@@ -537,7 +547,7 @@ class AuthorizationService:
         if scope_type == "project":
             settings = current_settings(conn, scope_id)
             return merge_soft(policy.project_hard(scope_id), soft_limits(settings))
-        return merge_soft(policy.credential_limits, {"daily_microusd": cred["daily_microusd"]})
+        return merge_soft(policy.credential_limits, {k: cred[k] for k in KEY_LIMIT_FIELDS})
 
     def _reserve(self, conn, policy, now, cred, provider, cost, tokens, day, month) -> None:
         scopes = self._scopes(provider, cred["project_id"], cred["public_id"])
@@ -576,12 +586,18 @@ class AuthorizationService:
                 raise denied(f"{st}_minute_budget_exceeded", "短時間消費已達上限。")
             if w["cost_5m"] + cost > limits["five_minute_microusd"]:
                 raise denied(f"{st}_five_minute_budget_exceeded", "短時間消費已達上限。")
+            if w["cost_1h"] + cost > limits["hourly_microusd"]:
+                raise denied(f"{st}_hourly_budget_exceeded", "每小時預算不足，本次請求未送出。")
         for st, sid in scopes:
             conn.execute(
                 "UPDATE budget_counters SET reserved=reserved+%s WHERE scope_type=%s AND scope_id=%s"
                 " AND period = ANY(%s)",
                 (cost, st, sid, [day, month]),
             )
+
+    def spent_last_hour(self, conn, scope_type, scope_id, now) -> int:
+        """近 60 分鐘已用加預留，口徑與授權檢查相同。"""
+        return self._window(conn, scope_type, scope_id, now)["cost_1h"]
 
     @staticmethod
     def _window(conn, scope_type, scope_id, now) -> dict:
@@ -598,12 +614,15 @@ class AuthorizationService:
             " count(*) FILTER (WHERE state = ANY(%(inflight)s)) AS inflight,"
             " coalesce(sum(coalesce(settled_microusd,reserved_microusd))"
             "  FILTER (WHERE created_at > %(m1)s OR state = ANY(%(open)s)),0)::bigint AS cost_1m,"
-            " coalesce(sum(coalesce(settled_microusd,reserved_microusd)),0)::bigint AS cost_5m"
-            " FROM requests WHERE (created_at > %(m5)s OR state IN ('reserved','redeemed','sending','pending_review'))"
+            " coalesce(sum(coalesce(settled_microusd,reserved_microusd))"
+            "  FILTER (WHERE created_at > %(m5)s OR state = ANY(%(open)s)),0)::bigint AS cost_5m,"
+            " coalesce(sum(coalesce(settled_microusd,reserved_microusd)),0)::bigint AS cost_1h"
+            " FROM requests WHERE (created_at > %(h1)s OR state IN ('reserved','redeemed','sending','pending_review'))"
             f" AND {column}",
             {
                 "m1": now - timedelta(minutes=1),
                 "m5": now - timedelta(minutes=5),
+                "h1": now - timedelta(hours=1),
                 "sid": scope_id,
                 "inflight": list(IN_FLIGHT),
                 "open": list(OPEN),

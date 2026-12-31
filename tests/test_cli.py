@@ -71,16 +71,32 @@ def test_key_lifecycle(stack, cli):
     assert paid(stack, new)[0] == 401
 
 
-def test_quota_needs_second_person_to_loosen(stack, cli):
+def test_quota_is_direct_but_models_need_second_person(stack, cli):
     external_ready(stack)
     assert "已生效" in cli("admin", "set-quota", "support", "--daily", "2", "--reason", "調降額度")
     assert "US$2" in cli("admin", "quota", "--project", "support").replace("$ ", "$")
-    out = cli("admin", "set-quota", "support", "--daily", "4", "--reason", "放寬額度")
+    assert "已生效" in cli(
+        "admin", "set-quota", "support", "--daily", "4", "--hourly", "3", "--reason", "放寬額度"
+    )
+    assert "US$3" in cli("admin", "quota", "--project", "support").replace("$ ", "$")
+    out = cli(
+        "admin", "set-quota", "support", "--models", "chat-standard,chat-second", "--reason", "增加模型"
+    )
     assert "待第二人覆核" in out
     cid = out.split()[0]
     cli("admin", "approve", cid, ok=False)
     assert cli("reviewer", "approve", cid).strip() == "approved"
     cli("admin", "set-quota", "support", "--daily", "999", "--reason", "超過硬上限", ok=False)
+
+
+def test_key_hourly_limit(stack, cli):
+    external_ready(stack)
+    key = cli("admin", "issue-key", "research", "cli-hourly", "--hourly", "0").strip()
+    pid = "_".join(key.split("_")[:2])
+    assert paid(stack, key) == (429, "credential_hourly_budget_exceeded")
+    cli("admin", "set-key-limits", pid, "--hourly", "1", "--reason", "放寬金鑰")
+    assert paid(stack, key)[0] == 200
+    cli("admin", "set-key-limits", pid, "--hourly", "999", "--reason", "超過硬上限", ok=False)
 
 
 def test_import_secret_encrypts_locally(stack, cli):

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import badge, csrf, reason %}
+{% from "_macros.html" import badge, csrf, reason, value %}
 {% block title %}虛擬金鑰{% endblock %}
 {% block body %}
 <div class="head"><h1>虛擬金鑰</h1>
@@ -15,6 +15,7 @@
   <label>專案<select name="project_id" required>{% for p in options.projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label>
   <label>擁有者<input name="owner" required maxlength="128"></label>
   <label>有效天數<input name="days" inputmode="numeric" value="90" required></label>
+  <label>每小時金額上限（US$，可留白）<input name="hourly" inputmode="decimal"></label>
   <label>每日金額上限（US$，可留白）<input name="daily" inputmode="decimal"></label>
   <fieldset><legend>限制可用模型（不選則沿用專案設定）</legend>{% for a in options.aliases|map(attribute="alias")|unique %}<label class="check"><input type="checkbox" name="aliases" value="{{ a }}">{{ a }}</label>{% endfor %}</fieldset>
   <button>核發</button>
@@ -22,9 +23,12 @@
 {% endif %}
 <section class="card">
 {% if d["keys"] %}
-<div class="scroll"><table><thead><tr><th>公開 ID</th><th>專案</th><th>擁有者</th><th>狀態</th><th>到期</th><th>最近使用</th><th class="num">累計費用</th><th>操作</th></tr></thead><tbody>
-{% for k in d["keys"] %}<tr><td><code>{{ k.public_id }}</code></td><td>{{ k.project_id }}</td><td>{{ k.owner }}</td><td>{{ badge(k.status, k.status|state) }}</td><td>{{ k.expires_at|time }}</td><td>{{ k.last_used_at|time if k.last_used_at else "尚未使用" }}</td><td class="num">{{ k.spent|usd }}</td>
+<div class="scroll"><table><thead><tr><th>公開 ID</th><th>專案</th><th>擁有者</th><th>狀態</th><th>到期</th><th>最近使用</th><th class="num">每小時上限</th><th class="num">每日上限</th><th class="num">累計費用</th><th>操作</th></tr></thead><tbody>
+{% for k in d["keys"] %}<tr><td><code>{{ k.public_id }}</code></td><td>{{ k.project_id }}</td><td>{{ k.owner }}</td><td>{{ badge(k.status, k.status|state) }}</td><td>{{ k.expires_at|time }}</td><td>{{ k.last_used_at|time if k.last_used_at else "尚未使用" }}</td>{% for f in ("hourly_microusd", "daily_microusd") %}<td class="num">{{ value(f, k[f]) }}</td>{% endfor %}<td class="num">{{ k.spent|usd }}</td>
 <td>{% if k.status in ("active", "suspended") %}
+  {% if "project_admin" in user.roles %}<details><summary>調整額度</summary><form method="post" action="/keys/{{ k.public_id }}/limits" class="stack">{{ csrf(user) }}<input type="hidden" name="base" value="{{ k.limits_version }}">
+    <label>每小時金額（US$）<input name="hourly" inputmode="decimal" value="{{ k.hourly_microusd|money_input }}"></label><label>每日金額（US$）<input name="daily" inputmode="decimal" value="{{ k.daily_microusd|money_input }}"></label>
+    {% if d.hard %}<p class="muted">硬上限：每小時 {{ d.hard.hourly_microusd|usd }}、每日 {{ d.hard.daily_microusd|usd }}。留白表示不另設，仍受硬上限與專案額度約束。</p>{% endif %}{{ reason() }}<button>更新額度</button></form></details>{% endif %}
   {% if "project_admin" in user.roles %}<details><summary>輪替</summary><form method="post" action="/keys/{{ k.public_id }}/rotate" class="stack">{{ csrf(user) }}<label>舊金鑰保留時數（0–72）<input name="overlap" inputmode="numeric" value="24" required></label><button>產生新金鑰</button></form></details>{% endif %}
   {% if "project_admin" in user.roles or "operator" in user.roles %}<details><summary>撤銷</summary><form method="post" action="/keys/{{ k.public_id }}/revoke" class="stack">{{ csrf(user) }}{{ reason() }}<button class="danger">永久撤銷</button></form></details>{% endif %}
 {% endif %}</td></tr>{% endfor %}

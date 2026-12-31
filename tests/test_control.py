@@ -23,6 +23,7 @@ def quota(**over):
     base = {
         "project_id": "research",
         "allowed_aliases": ["chat-standard", "chat-second"],
+        "hourly_microusd": 5_000_000,
         "daily_microusd": 10_000_000,
         "monthly_microusd": 100_000_000,
         "requests_per_minute": 200,
@@ -50,10 +51,86 @@ def daily(env):
     return env.sql("SELECT * FROM project_settings WHERE project_id='research' ORDER BY version DESC")[0]
 
 
-def test_t30_lowering_is_immediate_raising_needs_review(env, people):
+MORE = ["chat-standard", "chat-second", "chat-large"]
+
+
+def test_t30_manager_changes_quota_directly_within_hard_limit(env, people):
+    m = people["manager"]
+    for version, field, value in (
+        ("1", "daily_microusd", 5_000_000),
+        ("2", "daily_microusd", 20_000_000),
+        ("3", "hourly_microusd", 1_000_000),
+        ("4", "hourly_microusd", 10_000_000),
+    ):
+        assert propose(env, m, "quota", quota(**{field: value}), version)["status"] == "approved"
+        assert daily(env)[field] == value
+    over = quota(hourly_microusd=10_000_001)
+    assert fails(propose, env, m, "quota", over, "5") == "hard_limit_exceeded"
+    assert daily(env)["version"] == 5
+    a = env.sql("SELECT * FROM audit_log WHERE action='change_quota' ORDER BY id")[1]
+    assert (a["before"]["daily_microusd"], a["after"]["daily_microusd"], a["actor"], a["result"]) == (
+        5_000_000,
+        20_000_000,
+        "manager",
+        "applied",
+    )
+
+
+def test_operator_may_lower_but_not_raise(env, people):
+    o = people["operator"]
+    assert propose(env, o, "quota", quota(hourly_microusd=1_000_000), "1")["status"] == "approved"
+    assert fails(propose, env, o, "quota", quota(), "2") == "forbidden"
+
+
+def test_key_limits_adjust_within_hard_limit(env, people):
+    m = people["manager"]
+    k = env.ctl.issue_key(m, "research", "dev", 30, None, 2_000_000, 500_000)
+    pid = k["public_id"]
+
+    def put(s, version, hourly, day):
+        limits = {"hourly_microusd": hourly, "daily_microusd": day}
+        return env.ctl.set_key_limits(s, pid, limits, version, "測試理由說明")
+
+    row = env.ctl.keys(m)["keys"][0]
+    assert (row["hourly_microusd"], row["daily_microusd"], row["limits_version"]) == (500_000, 2_000_000, 1)
+    assert put(m, 1, 0, 2_000_000)["limits_version"] == 2
+    assert fails(env.svc.authorize, env.request(k["virtual_key"])) == "credential_hourly_budget_exceeded"
+    put(m, 2, 10_000_000, None)
+    env.svc.authorize(env.request(k["virtual_key"]))
+    assert fails(put, m, 2, 1, 1) == "version_conflict"
+    assert fails(put, m, 3, 10_000_001, 1) == "hard_limit_exceeded"
+    assert fails(put, m, 3, 1, 20_000_001) == "hard_limit_exceeded"
+    assert fails(put, m, 3, -1, 1) == "invalid_value"
+    for who in ("observer", "operator", "reviewer"):
+        assert fails(put, people[who], 3, 1, 1) == "forbidden"
+    outsider = env.user("outsider", "project_admin", projects=("support",))
+    assert fails(put, outsider, 3, 1, 1) == "not_found"
+    env.beat(external_ok=False)
+    assert put(m, 3, 9_000_000, 9_000_000)["limits_version"] == 4
+    assert fails(put, m, 4, None, 9_000_000) == "external_unverified"
+    env.beat()
+    new = env.ctl.rotate_key(m, pid, 1)["public_id"]
+    got = env.sql("SELECT hourly_microusd h, daily_microusd d FROM credentials WHERE public_id=%s", new)[0]
+    assert (got["h"], got["d"]) == (9_000_000, 9_000_000)
+    assert env.sql("SELECT count(*) n FROM audit_log WHERE action='key_limits'")[0]["n"] == 3
+    env.ctl.revoke_key(m, pid, "測試理由")
+    assert fails(put, m, 4, 1, 1) == "key_inactive"
+    assert fails(env.ctl.issue_key, m, "research", "x", 1, None, None, 10_000_001) == "hard_limit_exceeded"
+
+
+def test_keys_can_be_listed_and_revoked_without_valid_policy(env, people):
+    pid = env.key()[:19]
+    (env.tmp / "p.yaml").unlink()
+    assert env.ctl.keys(people["manager"])["hard"] is None
+    assert env.ctl.revoke_key(people["manager"], pid, "緊急撤銷")["status"] == "revoked"
+
+
+def test_t30_model_widening_needs_second_person(env, people):
     r = propose(env, people["manager"], "quota", quota(daily_microusd=5_000_000), "1")
     assert r["status"] == "approved" and daily(env)["daily_microusd"] == 5_000_000
-    r = propose(env, people["manager"], "quota", quota(daily_microusd=9_000_000), "2")
+    wider = quota(daily_microusd=9_000_000, allowed_aliases=MORE)
+    r = propose(env, people["manager"], "quota", wider, "2")
+    assert any("第二人" in n for n in r["notes"])
     assert r["status"] == "pending" and daily(env)["daily_microusd"] == 5_000_000
     assert fails(env.ctl.review, people["manager"], r["id"], True, "") == "forbidden"
     env.ctl.review(people["reviewer"], r["id"], True, "ok")
@@ -68,7 +145,7 @@ def test_t30_lowering_is_immediate_raising_needs_review(env, people):
 
 
 def test_self_review_conflict_and_hard_limit(env, people):
-    r = propose(env, people["both"], "quota", quota(daily_microusd=11_000_000), "1")
+    r = propose(env, people["both"], "quota", quota(allowed_aliases=MORE), "1")
     assert fails(env.ctl.review, people["both"], r["id"], True, "") == "self_review"
     propose(env, people["manager"], "quota", quota(daily_microusd=1_000_000), "1")
     assert fails(env.ctl.review, people["reviewer"], r["id"], True, "") == "version_conflict"
@@ -83,7 +160,8 @@ def test_self_review_conflict_and_hard_limit(env, people):
 
 
 def test_hard_limit_recheck_at_approval(env, people):
-    r = propose(env, people["manager"], "quota", quota(daily_microusd=15_000_000), "1")
+    wider = quota(daily_microusd=15_000_000, allowed_aliases=MORE)
+    r = propose(env, people["manager"], "quota", wider, "1")
     env.bump(
         project_overrides={"research": env.policy_data["project_limits"] | {"daily_microusd": 12_000_000}}
     )
@@ -93,11 +171,15 @@ def test_hard_limit_recheck_at_approval(env, people):
 
 
 def test_increase_blocked_while_external_unverified(env, people):
-    r = propose(env, people["manager"], "quota", quota(daily_microusd=15_000_000), "1")
+    r = propose(env, people["manager"], "quota", quota(allowed_aliases=MORE), "1")
     env.beat(external_ok=False)
+    up, down = quota(daily_microusd=15_000_000), quota(daily_microusd=9_000_000)
+    assert fails(propose, env, people["manager"], "quota", up, "1") == "external_unverified"
     assert fails(env.ctl.review, people["reviewer"], r["id"], True, "") == "external_unverified"
     env.beat()
     env.ctl.review(people["reviewer"], r["id"], True, "")
+    env.beat(external_ok=False)
+    assert propose(env, people["manager"], "quota", down, "2")["status"] == "approved"
 
 
 def test_adding_model_is_a_widening(env, people):
@@ -108,7 +190,10 @@ def test_adding_model_is_a_widening(env, people):
 
 
 def test_null_means_hard_limit_and_counts_as_raise(env, people):
-    assert propose(env, people["manager"], "quota", quota(daily_microusd=None), "1")["status"] == "pending"
+    lifted = quota(daily_microusd=None)
+    assert fails(propose, env, people["operator"], "quota", lifted, "1") == "forbidden"
+    assert propose(env, people["manager"], "quota", lifted, "1")["status"] == "approved"
+    assert env.ctl.projects(people["manager"])["projects"][0]["effective"]["daily_microusd"] == 20_000_000
 
 
 def test_proposal_idempotency(env, people):

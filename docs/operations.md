@@ -58,7 +58,19 @@ llmgw-policy verify security_policy.yaml --public policy.pub
 
 每次都要遞增 `version`，舊版本會被拒絕。放到 VM 2 時**先換簽章檔，再換政策檔**，兩者都用同目錄內的 `mv` 原子替換。目錄為 `root:root 0755`，檔案為 `0444`。C 與 D 都讀到同一版本後才會恢復付費請求，過程中會短暫拒絕。
 
-範例見 `src/llm_gateway/devtools/dev_policy.yaml`，數值需自行決定。
+範例見 `src/llm_gateway/devtools/dev_policy.yaml`，數值需自行決定。專案管理者可單獨把額度調到硬上限，因此硬上限應設為可承受的最大損失。
+
+**從沒有每小時上限的版本升級**：`global_limits`、`provider_limits`、`project_limits`、`credential_limits` 與每個 `project_overrides` 都必須新增 `hourly_microusd`，遞增 `version` 後重新簽署，並與新版程式同時發布。缺少此欄位的政策會被拒絕，付費請求隨之停止。資料庫則照常執行 `migrate`。
+
+## 調整額度
+
+額度在硬上限內可由專案管理者直接調降或放寬，立即生效。外部用量未驗證時只能調降。每小時金額以最近 60 分鐘滾動計算，不在整點重設。
+
+```bash
+llmgw set-quota research --hourly 5 --daily 20 --reason …          # 專案
+llmgw issue-key research 名稱 --hourly 1 --daily 5                 # 核發時設定
+llmgw set-key-limits vk_… --hourly 0.5 --reason …                 # 調整既有金鑰
+```
 
 ## 首次啟動
 

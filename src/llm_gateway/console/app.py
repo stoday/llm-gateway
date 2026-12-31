@@ -351,11 +351,12 @@ def create_app(
         f = await request.form()
         g = {
             k: str(f.get(k, ""))
-            for k in ("daily", "monthly", "rpm", "concurrency", "reason", "base", "idem", "csrf")
+            for k in ("hourly", "daily", "monthly", "rpm", "concurrency", "reason", "base", "idem", "csrf")
         }
         payload = {
             "project_id": project_id,
             "allowed_aliases": [str(a) for a in f.getlist("aliases")],
+            "hourly_microusd": to_micro(g["hourly"], "hourly"),
             "daily_microusd": to_micro(g["daily"], "daily"),
             "monthly_microusd": to_micro(g["monthly"], "monthly"),
             "requests_per_minute": to_int(g["rpm"], "rpm"),
@@ -412,6 +413,9 @@ def create_app(
         options = await api(request, "GET", "/admin/v1/projects")
         return await page(request, "keys.html", d=d, options=options, filters=params)
 
+    def key_limits(f) -> dict:
+        return {f"{k}_microusd": to_micro(str(f.get(k, "")), k) for k in ("hourly", "daily")}
+
     @app.post("/keys")
     async def issue(request: Request):
         f = await request.form()
@@ -421,7 +425,7 @@ def create_app(
             "owner": str(f.get("owner", "")),
             "days": to_int(str(f.get("days", "")), "days") or 0,
             "allowed_aliases": [str(a) for a in f.getlist("aliases")] or None,
-            "daily_microusd": to_micro(str(f.get("daily", "")), "daily"),
+            **key_limits(f),
         }
         r = await api(request, "POST", "/admin/v1/keys", body, csrf=str(f.get("csrf", "")))
         return await page(request, "key_created.html", k=r)
@@ -435,6 +439,13 @@ def create_app(
             hours = to_int(str(f.get("overlap", "")), "overlap") or 0
             r = await api(request, "POST", f"{base}/rotate", {"overlap_hours": hours}, csrf=csrf)
             return await page(request, "key_created.html", k=r)
+        if action == "limits":
+            body = key_limits(f) | {
+                "base_version": to_int(str(f.get("base", "")), "base") or 0,
+                "reason": str(f.get("reason", "")),
+            }
+            await api(request, "POST", f"{base}/limits", body, csrf=csrf)
+            return done("/keys", "key_limits")
         if action == "revoke":
             await api(request, "POST", f"{base}/revoke", {"reason": str(f.get("reason", ""))}, csrf=csrf)
             return done("/keys", "key_revoked")

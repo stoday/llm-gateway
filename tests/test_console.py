@@ -144,22 +144,33 @@ def test_issue_rotate_revoke_key(stack, login):
     assert paid(stack, key)[0] == 401 and paid(stack, new)[0] == 200
     page.goto("/keys")
     row = page.locator("tr", has_text="_".join(new.split("_")[:2]))
+    row.get_by_text("調整額度").click()
+    limits = row.locator("form[action$='/limits']")
+    limits.get_by_label("每小時金額").fill("0")
+    limits.get_by_label("理由").fill("測試調降")
+    shot(page, "key-limits")
+    limits.get_by_role("button", name="更新額度").click()
+    expect(page.get_by_role("status")).to_contain_text("額度已更新")
+    assert paid(stack, new) == (429, "credential_hourly_budget_exceeded")
     row.get_by_text("撤銷", exact=True).click()
-    row.get_by_label("理由").fill("測試結束")
+    row.locator("form[action$='/revoke']").get_by_label("理由").fill("測試結束")
     row.get_by_role("button", name="永久撤銷").click()
     expect(page.get_by_role("status")).to_contain_text("已撤銷")
     assert paid(stack, new)[0] == 401
 
 
-def test_quota_dual_review(stack, login):
+def test_quota_direct_and_model_review(stack, login):
     external_ready(stack)
-    page = login("manager")
+    page = login("admin")  # 專案範圍為 * 才看得到尚未核准給專案的模型
 
-    def submit(daily):
+    def submit(daily, model=None):
         page.goto("/projects")
         card = page.locator("#research")
         card.get_by_text("調整額度與模型").click()
         card.get_by_label("每日金額").fill(daily)
+        card.get_by_label("每小時金額").fill("4")
+        if model:
+            card.get_by_label(model).check()
         card.get_by_label("理由").fill("調整測試額度")
         card.get_by_role("button", name="檢視變更").click()
 
@@ -176,10 +187,15 @@ def test_quota_dual_review(stack, login):
     page.get_by_role("button", name="送出變更").click()
     expect(page.get_by_role("status")).to_contain_text("已生效")
     assert current() == 8_000_000
-    submit("9.5")
+    submit("9")
+    page.get_by_role("button", name="送出變更").click()
+    expect(page.get_by_role("status")).to_contain_text("已生效")
+    assert current() == 9_000_000
+    submit("9.5", "chat-large")
+    expect(page.get_by_text("須由第二人核准")).to_be_visible()
     page.get_by_role("button", name="送出變更").click()
     expect(page.get_by_role("status")).to_contain_text("第二人核准前不會生效")
-    assert current() == 8_000_000
+    assert current() == 9_000_000
     page.goto("/reviews")
     assert page.get_by_role("button", name="核准").count() == 0
     other = login("reviewer")

@@ -16,6 +16,7 @@ request:
 global_limits: &wide
   per_minute_microusd: 5000000
   five_minute_microusd: 10000000
+  hourly_microusd: 20000000
   daily_microusd: 50000000
   monthly_microusd: 500000000
   requests_per_minute: 600
@@ -25,6 +26,7 @@ provider_limits: *wide
 project_limits:
   per_minute_microusd: 3000000
   five_minute_microusd: 6000000
+  hourly_microusd: 10000000
   daily_microusd: 20000000
   monthly_microusd: 200000000
   requests_per_minute: 300
@@ -33,6 +35,7 @@ project_limits:
 credential_limits:
   per_minute_microusd: 3000000
   five_minute_microusd: 6000000
+  hourly_microusd: 10000000
   daily_microusd: 20000000
   monthly_microusd: 200000000
   requests_per_minute: 300

@@ -19,6 +19,7 @@ def fails(fn, *args):
 
 def set_quota(env, **kw):
     cols = {
+        "hourly_microusd": None,
         "daily_microusd": 10_000_000,
         "monthly_microusd": 100_000_000,
         "requests_per_minute": 200,
@@ -26,9 +27,9 @@ def set_quota(env, **kw):
     }
     cols |= kw
     env.sql(
-        "INSERT INTO project_settings (project_id,version,allowed_aliases,daily_microusd,monthly_microusd,"
-        "requests_per_minute,concurrency,updated_by) SELECT 'research', max(version)+1, ARRAY['chat-standard',"
-        "'chat-second'], %s, %s, %s, %s, 't' FROM project_settings WHERE project_id='research'",
+        "INSERT INTO project_settings (project_id,version,allowed_aliases,hourly_microusd,daily_microusd,"
+        "monthly_microusd,requests_per_minute,concurrency,updated_by) SELECT 'research', max(version)+1, ARRAY['chat-standard',"
+        "'chat-second'], %s, %s, %s, %s, %s, 't' FROM project_settings WHERE project_id='research'",
         *cols.values(),
     )
 
@@ -73,6 +74,60 @@ def test_t05_twenty_parallel_only_two(env):
         out = list(ex.map(go, reqs))
     assert out.count("ok") == 2
     assert set(out) == {"ok", "project_daily_budget_exceeded"}
+
+
+def test_hourly_budget_is_rolling_and_race_free(env):
+    """跨整點不會重新計算，滿 60 分鐘才釋出；20 筆並行也不會超額。"""
+    key = env.key()
+    unit = env.request(key).cost_bound_microusd
+    set_quota(env, hourly_microusd=unit * 3)
+    reqs = [env.request(key) for _ in range(20)]
+
+    def go(r):
+        try:
+            env.svc.authorize(r)
+            return "ok"
+        except GatewayError as e:
+            return e.code
+
+    with ThreadPoolExecutor(20) as ex:
+        out = list(ex.map(go, reqs))
+    assert out.count("ok") == 3 and set(out) == {"ok", "project_hourly_budget_exceeded"}
+
+
+def test_hourly_budget_releases_after_sixty_minutes(env):
+    key = env.key()
+    req = env.sent(key)
+    spent = env.settle(req)["settled_microusd"]
+    env.consume()
+    unit = req.cost_bound_microusd
+    set_quota(env, hourly_microusd=unit + spent - 1)
+    env.tick(minutes=59)
+    assert fails(env.svc.authorize, env.request(key)) == "project_hourly_budget_exceeded"
+    env.tick(minutes=2)
+    env.sent(key)
+    # 未結清的預留即使超過 60 分鐘仍計入
+    env.consume()
+    env.tick(minutes=61)
+    assert fails(env.svc.authorize, env.request(key)) == "project_hourly_budget_exceeded"
+
+
+def test_key_hourly_budget_only_affects_that_key(env):
+    unit = env.request(env.key()).cost_bound_microusd
+    small, other = env.key(hourly=unit), env.key()
+    env.svc.authorize(env.request(small))
+    assert fails(env.svc.authorize, env.request(small)) == "credential_hourly_budget_exceeded"
+    env.svc.authorize(env.request(other))
+
+
+def test_hourly_hard_limit_wins_over_database_value(env):
+    key = env.key()
+    unit = env.request(key).cost_bound_microusd
+    set_quota(env, hourly_microusd=10**12)
+    env.bump(project_overrides={"research": env.policy_data["project_limits"] | {"hourly_microusd": unit}})
+    env.beat()
+    env.svc.authorize(env.request(key))
+    assert fails(env.svc.authorize, env.request(key)) == "project_hourly_budget_exceeded"
 
 
 def test_idempotency_under_race_and_across_keys(env):

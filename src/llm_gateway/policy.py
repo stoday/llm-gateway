@@ -40,6 +40,7 @@ class Limits(M):
 
     per_minute_microusd: Pos
     five_minute_microusd: Pos
+    hourly_microusd: Pos
     daily_microusd: Pos
     monthly_microusd: Pos
     requests_per_minute: Pos

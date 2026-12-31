@@ -150,6 +150,24 @@ def import_secret(c: Client, a) -> None:
     print("請將此版本加入 E 的核准撤銷清單，再以 activate-secret 申請切換。")
 
 
+def micro(usd_value: float | None, default: int | None = None) -> int | None:
+    return default if usd_value is None else round(usd_value * 1_000_000)
+
+
+def set_key_limits(c: Client, a) -> None:
+    keys = c.call("GET", "/admin/v1/keys")["keys"]
+    k = next((x for x in keys if x["public_id"] == a.public_id), None)
+    if k is None:
+        raise SystemExit("查無此虛擬金鑰。")
+    body = {
+        "hourly_microusd": micro(a.hourly, k["hourly_microusd"]),
+        "daily_microusd": micro(a.daily, k["daily_microusd"]),
+        "base_version": k["limits_version"],
+        "reason": a.reason,
+    }
+    show(c.call("POST", f"/admin/v1/keys/{a.public_id}/limits", body))
+
+
 def set_quota(c: Client, a) -> None:
     p = next((x for x in c.call("GET", "/admin/v1/projects")["projects"] if x["id"] == a.project), None)
     if p is None:
@@ -158,8 +176,9 @@ def set_quota(c: Client, a) -> None:
     payload = {
         "project_id": a.project,
         "allowed_aliases": a.models.split(",") if a.models is not None else s["allowed_aliases"],
-        "daily_microusd": s["daily_microusd"] if a.daily is None else round(a.daily * 1_000_000),
-        "monthly_microusd": s["monthly_microusd"] if a.monthly is None else round(a.monthly * 1_000_000),
+        "hourly_microusd": micro(a.hourly, s["hourly_microusd"]),
+        "daily_microusd": micro(a.daily, s["daily_microusd"]),
+        "monthly_microusd": micro(a.monthly, s["monthly_microusd"]),
         "requests_per_minute": s["requests_per_minute"] if a.rpm is None else a.rpm,
         "concurrency": s["concurrency"] if a.concurrency is None else a.concurrency,
     }
@@ -188,7 +207,23 @@ def parser() -> argparse.ArgumentParser:
 
     cmd("login", "登入", pos("username"))
     cmd("logout", "登出")
-    cmd("issue-key", "核發虛擬金鑰", pos("project"), pos("owner"), opt("--days", type=int, default=90))
+    cmd(
+        "issue-key",
+        "核發虛擬金鑰",
+        pos("project"),
+        pos("owner"),
+        opt("--days", type=int, default=90),
+        opt("--hourly", type=float, help="每小時金額上限（美元）"),
+        opt("--daily", type=float, help="每日金額上限（美元）"),
+    )
+    cmd(
+        "set-key-limits",
+        "調整單把虛擬金鑰的額度（美元）",
+        pos("public_id"),
+        opt("--hourly", type=float),
+        opt("--daily", type=float),
+        reason=True,
+    )
     cmd("rotate-key", "輪替虛擬金鑰", pos("public_id"), opt("--overlap-hours", type=int, default=24))
     cmd("revoke-key", "撤銷虛擬金鑰", pos("public_id"), reason=True)
     cmd("keys", "列出虛擬金鑰", opt("--project"))
@@ -197,6 +232,7 @@ def parser() -> argparse.ArgumentParser:
         "set-quota",
         "設定軟性額度（美元）",
         pos("project"),
+        opt("--hourly", type=float),
         opt("--daily", type=float),
         opt("--monthly", type=float),
         opt("--rpm", type=int),
@@ -253,13 +289,15 @@ def main(argv: list[str] | None = None) -> None:
             SESSION.unlink(missing_ok=True)
         case "issue-key" | "rotate-key":
             if a.cmd == "issue-key":
-                r = c.call(
-                    "POST", "/admin/v1/keys", {"project_id": a.project, "owner": a.owner, "days": a.days}
-                )
+                body = {"project_id": a.project, "owner": a.owner, "days": a.days}
+                body |= {"hourly_microusd": micro(a.hourly), "daily_microusd": micro(a.daily)}
+                r = c.call("POST", "/admin/v1/keys", body)
             else:
                 r = c.call("POST", f"/admin/v1/keys/{a.public_id}/rotate", {"overlap_hours": a.overlap_hours})
             print("只顯示一次，請立即保存：", file=sys.stderr)
             print(r["virtual_key"])
+        case "set-key-limits":
+            set_key_limits(c, a)
         case "revoke-key":
             show(c.call("POST", f"/admin/v1/keys/{a.public_id}/revoke", {"reason": a.reason}))
         case "keys":
@@ -271,7 +309,8 @@ def main(argv: list[str] | None = None) -> None:
             for p in c.call("GET", "/admin/v1/projects")["projects"]:
                 if a.project in (None, p["id"]):
                     print(
-                        f"{p['id']}  今日 {usd(p['used_today'])}／{usd(p['effective']['daily_microusd'])}"
+                        f"{p['id']}  近 60 分鐘 {usd(p['used_hour'])}／{usd(p['effective']['hourly_microusd'])}"
+                        f"  今日 {usd(p['used_today'])}／{usd(p['effective']['daily_microusd'])}"
                         f"  本月 {usd(p['used_month'])}／{usd(p['effective']['monthly_microusd'])}"
                     )
         case "set-quota":

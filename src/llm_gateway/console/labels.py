@@ -18,6 +18,7 @@ FILTERS = (
 
 NOTICES = {
     "applied": "變更已生效。",
+    "key_limits": "虛擬金鑰額度已更新，立即生效。",
     "proposed": "申請已送出，第二人核准前不會生效。",
     "approved": "已核准並套用變更。",
     "rejected": "已退回申請。",
@@ -107,6 +108,7 @@ _EXTERNAL = {
 _LIMIT = {
     "per_minute_microusd": "每分鐘金額",
     "five_minute_microusd": "五分鐘金額",
+    "hourly_microusd": "每小時金額",
     "daily_microusd": "每日金額",
     "monthly_microusd": "每月金額",
     "requests_per_minute": "每分鐘請求數",

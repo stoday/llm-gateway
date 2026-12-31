@@ -597,6 +597,89 @@
     }
    }
   },
+  "/admin/v1/keys/{public_id}/limits": {
+   "post": {
+    "summary": "Key Limits",
+    "operationId": "key_limits_admin_v1_keys__public_id__limits_post",
+    "parameters": [
+     {
+      "name": "public_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Public Id"
+      }
+     },
+     {
+      "name": "x-csrf-token",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "X-Csrf-Token"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "",
+       "title": "Authorization"
+      }
+     },
+     {
+      "name": "x-background-refresh",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "X-Background-Refresh"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KeyLimitsIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/admin/v1/keys/{public_id}/revoke": {
    "post": {
     "summary": "Revoke",
@@ -1827,6 +1910,18 @@
       ],
       "title": "Allowed Aliases"
      },
+     "hourly_microusd": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hourly Microusd"
+     },
      "daily_microusd": {
       "anyOf": [
        {
@@ -1848,6 +1943,53 @@
      "days"
     ],
     "title": "IssueIn"
+   },
+   "KeyLimitsIn": {
+    "properties": {
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "title": "Reason"
+     },
+     "hourly_microusd": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Hourly Microusd"
+     },
+     "daily_microusd": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Daily Microusd"
+     },
+     "base_version": {
+      "type": "integer",
+      "title": "Base Version"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "reason",
+     "hourly_microusd",
+     "daily_microusd",
+     "base_version"
+    ],
+    "title": "KeyLimitsIn",
+    "description": "兩個額度都必填；null 表示只受硬上限約束。"
    },
    "LoginIn": {
     "properties": {

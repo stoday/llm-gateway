@@ -68,6 +68,7 @@ def main() -> None:
     policy["anomaly"]["five_minute_suspend_pct"] = 100
     for s in catalog["project_settings"]:
         s |= {
+            "hourly_microusd": None,
             "daily_microusd": None,
             "monthly_microusd": None,
             "requests_per_minute": None,

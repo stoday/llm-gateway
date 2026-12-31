@@ -97,12 +97,25 @@ class DevStack:
             if datetime.fromisoformat(self.policy["expires_at"]) < datetime.now(UTC) + timedelta(days=7):
                 self.policy |= {k: default_policy()[k] for k in ("issued_at", "expires_at")}
                 self.policy["version"] += 1
+            self._upgrade_policy()
         self.publish_policy(self.policy)
         self._configs()
         self._database()
         if fresh:
             self.start("fakes")
             self._seed(catalog_data or default_catalog())
+
+    def _upgrade_policy(self) -> None:
+        """舊的開發環境沒有每小時上限時補上預設值，並以新版本重新簽署。"""
+        default = default_policy()
+        scopes = [
+            (self.policy[k], default[k])
+            for k in ("global_limits", "provider_limits", "project_limits", "credential_limits")
+        ] + [(v, default["project_limits"]) for v in self.policy["project_overrides"].values()]
+        old = [(limits, d) for limits, d in scopes if "hourly_microusd" not in limits]
+        for limits, d in old:
+            limits["hourly_microusd"] = d["hourly_microusd"]
+        self.policy["version"] += bool(old)
 
     def _pki(self) -> None:
         d = self.root / "pki"

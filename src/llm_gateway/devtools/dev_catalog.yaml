@@ -43,7 +43,7 @@ model_aliases:
   - {alias: chat-second, version: 2, provider: acme, profile_version: 2, model_id: synthetic-acme-1,
      default_max_output: 512, max_output: 2048, reasoning_token_bound: 0, price_version: acme-2026-12}
 project_settings:
-  - {project_id: research, version: 1, allowed_aliases: [chat-standard, chat-second], daily_microusd: 10000000,
+  - {project_id: research, version: 1, allowed_aliases: [chat-standard, chat-second], hourly_microusd: 5000000, daily_microusd: 10000000,
      monthly_microusd: 100000000, requests_per_minute: 200, concurrency: 16}
-  - {project_id: support, version: 1, allowed_aliases: [chat-standard], daily_microusd: 5000000,
+  - {project_id: support, version: 1, allowed_aliases: [chat-standard], hourly_microusd: 2500000, daily_microusd: 5000000,
      monthly_microusd: 50000000, requests_per_minute: 100, concurrency: 8}
