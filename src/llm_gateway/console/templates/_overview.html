@@ -58,7 +58,7 @@
     <div><dt>Google 用量檢查</dt><dd>{{ badge(d.monitor.detail.external_status, d.monitor.detail.external_status|external) }}</dd></div>
     <div><dt>最後成功檢查</dt><dd>{{ d.monitor.detail.external_last_success|time }}</dd></div>
     <div><dt>最後成功對帳</dt><dd>{{ d.monitor.detail.billing_last_success|time }}</dd></div>
-    <div><dt>監控心跳</dt><dd>{{ d.monitor.at|time }}</dd></div>
+    <div><dt>監控最後回報</dt><dd>{{ d.monitor.at|time }}</dd></div>
   </dl>
-  {% else %}<p class="notice bad">尚未收到監控心跳。</p>{% endif %}
+  {% else %}<p class="notice bad">尚未收到監控回報。</p>{% endif %}
 </section>

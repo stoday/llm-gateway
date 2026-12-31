@@ -236,6 +236,14 @@ def create_app(st: State) -> FastAPI:
             out["nextPageToken"] = "more"
         return out
 
+    @app.get("/monitoring/v3/projects/{project}/metricDescriptors/{name:path}")
+    async def descriptor(project: str, name: str, request: Request):
+        if st.toggles.get("monitoring_down"):
+            return JSONResponse({"error": {}}, 503)
+        if not authorized(request):
+            return JSONResponse({"error": {}}, 403)
+        return {"type": name}
+
     # ---- BigQuery ----
     @app.post("/bigquery/v2/projects/{project}/queries")
     async def bigquery(project: str, request: Request):
@@ -249,6 +257,18 @@ def create_app(st: State) -> FastAPI:
             st.counts["bigquery_dry"] += 1
             return {"totalBytesProcessed": str(size), "jobComplete": True}
         st.counts["bigquery"] += 1
+        if "service_name" in body["query"]:
+            cols = "service_id service_name sku_id sku_name currency cost exported".split()
+            items = [
+                (r["service_id"], "Gemini API", r["sku_id"], "Tokens", r["currency"], r["cost"], "2026-12-31")
+                for r in st.billing
+            ]
+            return {
+                "jobComplete": True,
+                "schema": {"fields": [{"name": c} for c in cols]},
+                "rows": [{"f": [{"v": str(v)} for v in i]} for i in items],
+                "totalBytesProcessed": str(size),
+            }
         names = "window_start project_id service_id sku_id currency cost credits export_time".split()
         return {
             "jobComplete": True,

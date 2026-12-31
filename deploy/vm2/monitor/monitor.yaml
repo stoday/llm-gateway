@@ -6,6 +6,7 @@ monitoring_url: https://monitoring.googleapis.com
 bigquery_url: https://bigquery.googleapis.com
 token_url: CHANGE_ME_D_TOKEN_ENDPOINT # D 專屬唯讀身分，不得與 E 共用
 billing_view: CHANGE_ME_PROJECT.billing.gateway_view # 見 docs/operations.md 的檢視表定義
+# bigquery_location: asia-east1 # 資料集不在 US／EU 多區域時必填
 billing_service_id: CHANGE_ME_SERVICE_ID
 inference_methods: [CHANGE_ME_FROM_PILOT] # 以實測的 Cloud Monitoring method 標籤值填入
 fx_to_usd_micro: {USD: 1000000}

@@ -464,6 +464,12 @@ def create_app(
         )
         return done("/costs", "reconcile_queued")
 
+    @app.post("/system/google-check")
+    async def google_check(request: Request):
+        f = await request.form()
+        await api(request, "POST", "/admin/v1/google-checks", {}, csrf=str(f.get("csrf", "")))
+        return done("/system", "check_queued")
+
     @app.get("/incidents")
     async def incidents(request: Request):
         d = await api(request, "GET", "/admin/v1/incidents")

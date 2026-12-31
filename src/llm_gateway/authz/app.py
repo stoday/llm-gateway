@@ -324,6 +324,10 @@ def admin_app(ctl: ControlService) -> FastAPI:
             s.username, "reconcile_requested", lambda: ctl.request_reconcile(s, b.lookback_hours)
         )
 
+    @app.post("/admin/v1/google-checks")
+    def google_check(s: W):
+        return ctl.audited(s.username, "google_check", lambda: ctl.request_google_check(s))
+
     @app.get("/admin/v1/incidents")
     def incidents(s: S):
         return ctl.incidents(s)

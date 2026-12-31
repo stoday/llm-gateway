@@ -11,6 +11,7 @@ FILTERS = (
     "recon",
     "external",
     "limit",
+    "source_error",
     "action",
     "tone",
     "role",
@@ -26,6 +27,7 @@ NOTICES = {
     "suspended": "入口已阻擋。這只停止經過 Gateway 的請求，不代表外部盜用已停止。",
     "revocation_queued": "上游撤銷已啟動，請在事件中確認是否已驗證失效。",
     "incident_updated": "事件已更新。",
+    "check_queued": "已送出連線測試，數秒後重新整理即可看到結果。",
     "reconcile_queued": "已登記重跑對帳，將在監控預算與每小時上限允許時執行。",
 }
 
@@ -105,6 +107,20 @@ _EXTERNAL = {
     "stale": "資料過期",
     "unverified": "尚未驗證",
 }
+_SOURCE_ERROR = {
+    "identity_unavailable": "無法取得 Google 身分權杖",
+    "http_400": "請求被拒，請檢查專案、檢視表欄位與名稱",
+    "http_401": "身分權杖無效或已過期",
+    "http_403": "權限不足，或 API 尚未啟用",
+    "http_404": "找不到專案或檢視表，也可能是 BigQuery 位置設定不符",
+    "http_429": "已達 Google 查詢配額",
+    "monitoring_unavailable": "無法連線至 Cloud Monitoring",
+    "billing_unavailable": "無法連線至 BigQuery",
+    "billing_incomplete": "BigQuery 查詢未在時限內完成",
+    "billing_schema_mismatch": "檢視表欄位或格式不符",
+    "not_configured": "尚未設定",
+    "skipped": "前一步失敗，未測試",
+}
 _LIMIT = {
     "per_minute_microusd": "每分鐘金額",
     "five_minute_microusd": "五分鐘金額",
@@ -160,6 +176,7 @@ change = _lookup(_CHANGE)
 recon = _lookup(_RECON)
 external = _lookup(_EXTERNAL)
 limit = _lookup(_LIMIT)
+source_error = _lookup(_SOURCE_ERROR)
 role = _lookup(_ROLE)
 
 

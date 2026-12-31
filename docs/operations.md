@@ -88,7 +88,7 @@ docker compose up -d
 
 目錄檔定義專案、使用者、費率、供應商能力與模型別名，格式見 `dev_catalog.yaml`。使用者以 `oidc_subject` 對應 SSO 帳號。防火牆規則需設定為開機時套用，雲端防火牆也要設同樣限制。
 
-BigQuery 帳務檢視表須提供分區欄位：
+BigQuery 帳務檢視表須提供分區欄位。資料集不在 US／EU 多區域時，`monitor.yaml` 要加上 `bigquery_location`：
 
 ```sql
 CREATE VIEW `專案.billing.gateway_view` AS
@@ -96,6 +96,25 @@ SELECT _PARTITIONTIME AS partition_time, usage_start_time, export_time,
        project, service, sku, currency, cost, credits
 FROM `專案.billing.gcp_billing_export_v1_帳戶`;
 ```
+
+管理介面「政策與系統」的「GCP 與帳單」會顯示 D 目前使用的專案、檢視表、最後成功時間與錯誤原因，僅全域範圍的帳號可見。值班人員可按「測試連線」，檢查身分、Cloud Monitoring 與檢視表，不產生查詢費用。設定只能由受控發布流程修改。`monitor.yaml` 有空白或 `CHANGE_ME` 時，正式環境的 D 會拒絕啟動。
+
+## 本機接真實 GCP（小額試點）
+
+用來確認帳單抓得到，並取得 `billing_service_id`、`inference_methods` 與 SKU。請使用**沒有其他用途的專案**，否則其他應用的呼叫會被判定為金鑰盜用並停用服務。
+
+需要的權限：推論專案的 `roles/monitoring.viewer`、查詢專案的 `roles/bigquery.jobUser`、帳單檢視表所在資料集的 `roles/bigquery.dataViewer`。
+
+```bash
+gcloud auth login
+uv run llmgw-dev gcp --project <推論專案> --billing-view <專案.資料集.檢視表>   # 檢查並提示缺少的設定
+uv run llmgw-dev gcp --model <模型> --input-price <費率> --output-price <費率>   # 美元／每百萬 Token，以官方定價為準
+uv run llmgw-dev up --gcp                                                      # 隱藏輸入測試用 Gemini API 金鑰
+uv run llmgw-dev totp admin --gcp
+uv run llmgw-dev gcp                                                           # 送出請求後，列出方法、服務 ID 與 SKU
+```
+
+設定會累積在 `.dev/gcp.yaml`，不含秘密；資料放在 `.dev/gcp/`，與模擬環境分開。硬上限固定為每日 US$1、每月 US$5。**KMS 與上游撤銷仍是模擬**：能讀取 `.dev/gcp/` 的人就能還原金鑰，發現外部使用時只會停用 Gateway，不會撤銷 Google 端的金鑰。
 
 ## CLI
 

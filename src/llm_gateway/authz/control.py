@@ -721,6 +721,24 @@ class ControlService:
             audit(conn, now, s.username, "reconcile_requested", "ok", target=rid)
         return {"id": rid, "status": "queued"}
 
+    def request_google_check(self, s: Session) -> dict:
+        """只登記需求；C 沒有 Google 權限，由 D 執行。"""
+        s.require("operator", everything=True)
+        now = self.now()
+        with self.pool.connection() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(727003)")
+            if conn.execute(
+                "SELECT 1 FROM google_checks WHERE created_at > %s", (now - timedelta(seconds=30),)
+            ).fetchone():
+                raise GatewayError(429, "check_too_soon", "30 秒內只能測試一次，請稍後再試。")
+            cid = new_id("gck")
+            conn.execute(
+                "INSERT INTO google_checks (id,requested_by,created_at) VALUES (%s,%s,%s)",
+                (cid, s.username, now),
+            )
+            audit(conn, now, s.username, "google_check", "ok", target=cid)
+        return {"id": cid, "status": "queued"}
+
     # ---- 上游金鑰匯入（僅密文） ----
     def import_secret(self, s: Session, body: dict) -> dict:
         s.require("operator", everything=True)
@@ -870,6 +888,8 @@ class ControlService:
                 remaining = max(0, sum(caps))
             incidents = [i for i in self._incidents(conn, scope, 20) if i["status"] != "closed"]
             hb = conn.execute("SELECT * FROM heartbeats WHERE component='monitor'").fetchone()
+            if hb:
+                hb["detail"].pop("google", None)  # GCP 設定只在系統頁提供給全域帳號
         return {
             "as_of": now.isoformat(),
             "timezone": tz,
@@ -1079,6 +1099,18 @@ class ControlService:
             history = conn.execute(
                 "SELECT * FROM policy_versions ORDER BY first_seen_at DESC LIMIT 20"
             ).fetchall()
+            check = conn.execute("SELECT * FROM google_checks ORDER BY created_at DESC LIMIT 1").fetchone()
+            exported = conn.execute("SELECT max(source_export_time) AS at FROM reconciliation").fetchone()[
+                "at"
+            ]
+        # GCP 專案與帳單來源只給全域範圍的帳號查看
+        google = None
+        for h in hb:
+            settings = h["detail"].pop("google", None)
+            if settings and s.all_projects:
+                keys = ("external_status", "external_last_success", "billing_last_success")
+                google = settings | {k: h["detail"].get(k) for k in keys}
+                google |= {"billing_export_time": exported and exported.isoformat(), "check": plain(check)}
         return {
             "as_of": now.isoformat(),
             "policy": policy and policy.model_dump(mode="json"),
@@ -1086,6 +1118,7 @@ class ControlService:
             "policy_error": error,
             "heartbeats": [plain(h) | {"age_seconds": round((now - h["at"]).total_seconds(), 1)} for h in hb],
             "secrets": [plain(x) for x in secrets_] if s.all_projects else [],
+            "google": google,
             "profiles": [plain(p) for p in profiles],
             "policy_history": [plain(h) for h in history],
         }

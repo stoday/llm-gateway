@@ -2,6 +2,8 @@
 
 uv run llmgw-dev up              啟動並顯示網址與登入資訊
 uv run llmgw-dev totp operator   顯示目前驗證碼
+uv run llmgw-dev gcp --project … 設定並檢查真實的 GCP 專案與帳單來源
+uv run llmgw-dev up --gcp        改接真實 Gemini 與帳單，會產生費用；資料與模擬環境分開
 """
 
 from __future__ import annotations
@@ -9,6 +11,7 @@ from __future__ import annotations
 import argparse
 import base64
 import copy
+import getpass
 import json
 import os
 import secrets
@@ -30,8 +33,10 @@ from ..authz import catalog
 from ..authz.identity import hash_password, totp
 from ..common import pki
 from ..common.db import migrate
+from ..console import labels
 from ..policy_tool import keygen, sign
 from ..proxy import envelope
+from . import gcp as gcp_tools
 
 USERS = {
     "observer": (["observer"], ["research"]),
@@ -71,11 +76,17 @@ class DevStack:
         env: dict | None = None,
         uds: bool = False,
         owner_dsn: str | None = None,
+        gcp: gcp_tools.Settings | None = None,
+        ask_key=None,
+        new_key: bool = False,
     ):
         self.root = root
+        self.gcp, self.ask_key, self.new_key = gcp, ask_key, new_key
+        self.broker: gcp_tools.TokenBroker | None = None
         self.env = env or {}
         self.uds = uds
         self.procs: dict[str, subprocess.Popen] = {}
+        self.started: dict[str, datetime] = {}
         names = ("fakes", "data", "admin", "proxy", "gateway", "console")
         self.ports = {n: (ports or {}).get(n) or free_port() for n in names}
         self.pg = None
@@ -98,12 +109,52 @@ class DevStack:
                 self.policy |= {k: default_policy()[k] for k in ("issued_at", "expires_at")}
                 self.policy["version"] += 1
             self._upgrade_policy()
+        if self.gcp:
+            wanted = self.gcp.policy(self.policy)
+            wanted["version"] += not fresh and wanted != self.policy
+            self.policy = wanted
+            self.broker = gcp_tools.TokenBroker(lambda: gcp_tools.gcloud_token(self.gcp))
         self.publish_policy(self.policy)
         self._configs()
         self._database()
         if fresh:
             self.start("fakes")
-            self._seed(catalog_data or default_catalog())
+            self._seed(catalog_data or (self.gcp.catalog() if self.gcp else default_catalog()))
+        if self.gcp:
+            self._sync_gcp()
+
+    def _sync_gcp(self) -> None:
+        """套用最新的模型、費率與 SKU；沒有上游金鑰或要求更換時才詢問。"""
+        with psycopg.connect(self.owner_dsn) as conn:
+            cur = conn.execute(
+                "SELECT a.version, a.price_version FROM active_aliases x JOIN model_aliases a USING (alias, version)"
+                " WHERE x.alias='chat-standard'"
+            ).fetchone()
+            if cur[1] != self.gcp.route_id():
+                top = conn.execute(
+                    "SELECT max(version) FROM model_aliases WHERE alias='chat-standard'"
+                ).fetchone()
+                data = self.gcp.catalog(top[0] + 1)
+                catalog.apply(conn, {k: data[k] for k in ("prices", "model_aliases")})
+                conn.execute(
+                    "UPDATE active_aliases SET version=%s WHERE alias='chat-standard'", (top[0] + 1,)
+                )
+            conn.execute("UPDATE prices SET sku_ids=%s WHERE provider='gemini'", (self.gcp.sku_ids,))
+            last, active = conn.execute(
+                "SELECT coalesce(max(version),0), count(*) FILTER (WHERE status='active') FROM provider_secrets"
+                " WHERE provider='gemini'"
+            ).fetchone()
+            if active and not self.new_key:
+                return
+            plaintext = self.ask_key().strip()
+            if not plaintext:
+                raise SystemExit("未輸入 Gemini API 金鑰。")
+            if "fakes" not in self.procs:
+                self.start("fakes")
+            conn.execute(
+                "UPDATE provider_secrets SET status='retired' WHERE provider='gemini' AND status='active'"
+            )
+            self._store_secret(conn, "gemini", "gemini-openai-v1beta", last + 1, plaintext, "active")
 
     def _upgrade_policy(self) -> None:
         """舊的開發環境沒有每小時上限時補上預設值，並以新版本重新簽署。"""
@@ -187,7 +238,10 @@ class DevStack:
             "endpoints.yaml",
             {
                 "endpoints": {
-                    "gemini-openai-v1beta": {
+                    "gemini-openai-v1beta": {"provider": "gemini", "url": gcp_tools.GEMINI_URL}
+                    | ({"ca_file": gcp_tools.CA_FILE} if gcp_tools.CA_FILE else {})
+                    if self.gcp
+                    else {
                         "provider": "gemini",
                         "url": f"{self.fakes_url}/gemini/v1beta/openai/chat/completions",
                         "ca_file": ca,
@@ -203,7 +257,9 @@ class DevStack:
         )
         dump(
             "monitor.yaml",
-            {
+            self.gcp.monitor_config(self.broker.url)
+            if self.gcp
+            else {
                 "provider": "gemini",
                 "project_id": PROJECT,
                 "monitoring_url": f"{self.fakes_url}/monitoring",
@@ -223,7 +279,10 @@ class DevStack:
                 "api_keys_url": f"{self.fakes_url}/apikeys",
                 "token_url": token,
                 "ca_file": ca,
-                "approved_keys": {
+                # 真實金鑰的撤銷未接上，清單留空使撤銷要求明確失敗，而非假裝成功
+                "approved_keys": {}
+                if self.gcp
+                else {
                     f"{p}-v{v}": self.key_name(p, v) for p, v in (("gemini", 1), ("gemini", 2), ("acme", 1))
                 },
             },
@@ -268,12 +327,14 @@ class DevStack:
         ]
         with psycopg.connect(self.owner_dsn) as conn:
             catalog.apply(conn, data)
+            if self.gcp:
+                return
             endpoints = {"gemini": "gemini-openai-v1beta", "acme": "acme-openai-v1"}
             for provider, keys in self.creds["upstream"].items():
                 for version, plaintext in enumerate(keys, 1):
                     self._store_secret(conn, provider, endpoints[provider], version, plaintext)
 
-    def _store_secret(self, conn, provider, endpoint, version, plaintext) -> None:
+    def _store_secret(self, conn, provider, endpoint, version, plaintext, status=None) -> None:
         env = self.policy["environment"]
         context = envelope.aad(env, provider, endpoint, version)
         dek, nonce, ciphertext, tag = envelope.seal(plaintext.encode(), context)
@@ -300,7 +361,7 @@ class DevStack:
                 base64.b64decode(wrapped),
                 key,
                 self.key_name(provider, version),
-                "active" if version == 1 else "staged",
+                status or ("active" if version == 1 else "staged"),
             ),
         )
 
@@ -397,6 +458,7 @@ class DevStack:
         logs.mkdir(exist_ok=True)
         base = {k: v for k, v in os.environ.items() if not k.startswith(("OIDC_", "GATEWAY_"))}
         full = base | {"GATEWAY_ENV": self.policy["environment"], "PYTHONUTF8": "1"} | env | self.env | extra
+        self.started[name] = datetime.now(UTC)
         with (logs / f"{name}.log").open("ab") as log:
             flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
             self.procs[name] = subprocess.Popen(
@@ -419,8 +481,9 @@ class DevStack:
             if name in ("monitor", "breaker"):
                 with psycopg.connect(self.owner_dsn) as c:
                     if c.execute(
-                        "SELECT 1 FROM heartbeats WHERE component=%s AND at > now() - interval '6 seconds'",
-                        (name,),
+                        # 只認這次啟動後的定期回報，避免快速重啟時誤用上一輪的紀錄
+                        "SELECT 1 FROM heartbeats WHERE component=%s AND at > %s",
+                        (name, self.started[name]),
                     ).fetchone():
                         return
             elif name == "proxy" and self.uds:
@@ -466,6 +529,9 @@ class DevStack:
     def down(self) -> None:
         for n in ("gateway", "proxy", "console", "monitor", "breaker", "authorization", "fakes"):
             self.stop(n)
+        if self.broker:
+            self.broker.close()
+            self.broker = None
         if self.pg:
             self.pg.cleanup()
             self.pg = None
@@ -491,24 +557,89 @@ class DevStack:
         return totp(self.creds["users"][user]["totp"], int(time.time()) // 30 + offset)
 
 
+def load_gcp(config: Path) -> gcp_tools.Settings:
+    if not config.exists():
+        raise SystemExit("請先執行 uv run llmgw-dev gcp --project <專案 ID> 完成設定。")
+    s = gcp_tools.Settings.load(config)
+    if not (s.model and s.input_price and s.output_price):
+        raise SystemExit(
+            "缺少測試模型或費率，請以 llmgw-dev gcp --model … --input-price … --output-price … 補上。"
+        )
+    return s
+
+
+def configure_gcp(a, config: Path) -> None:
+    names = gcp_tools.Settings.__dataclass_fields__.keys() - {"fx"}
+    changes = {k: getattr(a, k) for k in names}
+    try:
+        if a.fx:
+            changes["fx"] = dict(x.split("=", 1) for x in a.fx)
+        s = gcp_tools.Settings.update(config, changes)
+        gcp_tools.gcloud_token(s)
+    except (ValueError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from None
+    broker = gcp_tools.TokenBroker(lambda: gcp_tools.gcloud_token(s))
+    try:
+        gcp_tools.report(s, broker.url, labels.source_error)
+    finally:
+        broker.close()
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--dir", type=Path, default=Path(".dev"))
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("up")
+    u = sub.add_parser("up")
+    u.add_argument("--gcp", action="store_true", help="改接真實 Gemini 與帳單（會產生費用）")
+    u.add_argument("--new-key", action="store_true", help="重新輸入 Gemini API 金鑰")
+    g = sub.add_parser("gcp", help="設定並檢查真實 GCP；設定會累積，之後只需補上缺少的欄位")
+    for name, help_ in (
+        ("--project", "呼叫 Gemini 的 GCP 專案 ID"),
+        ("--query-project", "執行帳單查詢的專案，預設同 --project"),
+        ("--billing-view", "帳單檢視表：專案.資料集.檢視表"),
+        ("--billing-service-id", "帳單中 Gemini 的服務 ID"),
+        ("--bigquery-location", "資料集位置，例如 asia-east1；US／EU 可省略"),
+        ("--model", "測試用的 Gemini 模型 ID"),
+        ("--input-price", "官方輸入費率，美元／每百萬 Token"),
+        ("--output-price", "官方輸出費率，美元／每百萬 Token"),
+        ("--account", "gcloud 帳號，預設為目前使用中的帳號"),
+        ("--impersonate", "改用此唯讀服務帳號的身分"),
+    ):
+        g.add_argument(name, help=help_)
+    g.add_argument("--inference-method", dest="inference_methods", action="append", help="可重複")
+    g.add_argument("--sku-id", dest="sku_ids", action="append", help="可重複")
+    g.add_argument("--fx", action="append", help="帳單幣別換算美元，例如 TWD=0.03，可重複")
     s = sub.add_parser("totp")
     s.add_argument("user", choices=USERS)
+    s.add_argument("--gcp", action="store_true", help="查詢 up --gcp 環境的驗證碼")
     a = p.parse_args()
+    config = a.dir / "gcp.yaml"
+    if a.cmd == "gcp":
+        return configure_gcp(a, config)
+    settings = None
+    if a.gcp:
+        a.dir = a.dir / "gcp"
+        if a.cmd == "up":
+            settings = load_gcp(config)
     if a.cmd == "totp":
         creds = json.loads((a.dir / "credentials.json").read_text(encoding="utf-8"))
         print(totp(creds["users"][a.user]["totp"], int(time.time()) // 30))
         return
     ports = {"gateway": 8000, "console": 8080, "proxy": 8001, "data": 8443, "admin": 8444, "fakes": 9443}
-    stack = DevStack(a.dir.resolve(), ports)
+    stack = DevStack(
+        a.dir.resolve(),
+        ports,
+        gcp=settings,
+        ask_key=lambda: getpass.getpass("Gemini API 金鑰（輸入不會顯示，請用限額的測試金鑰）："),
+        new_key=a.new_key,
+    )
     for n, port in ports.items():
         with socket.socket() as sock:
             if sock.connect_ex(("127.0.0.1", port)) == 0:
                 raise SystemExit(f"連接埠 {port}（{n}）已被占用。")
+    if settings:
+        print(f"注意：將連線真實 GCP 專案 {settings.project}，每次呼叫都會計費（上限每日 US$1、每月 US$5）。")
+        print("KMS 為本機模擬，能讀取本機資料夾的人就能還原金鑰，請勿使用正式金鑰。")
     print("啟動中……")
     stack.up()
     print(
@@ -516,7 +647,8 @@ def main() -> None:
     )
     for u, c in stack.creds["users"].items():
         print(f"  {u:9} {c['password']:18} 角色：{', '.join(USERS[u][0])}")
-    print("\n驗證碼：uv run llmgw-dev totp <帳號>\n按 Ctrl+C 停止。")
+    flag = " --gcp" if settings else ""
+    print(f"\n驗證碼：uv run llmgw-dev totp <帳號>{flag}\n按 Ctrl+C 停止。")
     try:
         for name in ("SIGTERM", "SIGBREAK"):  # SIGBREAK 只存在於 Windows
             if hasattr(signal, name):

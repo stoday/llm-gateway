@@ -15,7 +15,10 @@ from .sources import GoogleConfig, GoogleSource
 
 def main() -> None:
     env = os.environ.get
-    cfg = GoogleConfig.load(yaml.safe_load(Path(os.environ["MONITOR_CONFIG"]).read_text(encoding="utf-8")))
+    cfg = GoogleConfig.load(
+        yaml.safe_load(Path(os.environ["MONITOR_CONFIG"]).read_text(encoding="utf-8")),
+        production=env("GATEWAY_ENV") == "production",
+    )
     control = ControlClient(os.environ["CONTROL_URL"], client_context(TLSFiles.from_env("CONTROL_TLS")))
     monitor = Monitor(
         pool(read_secret("DATABASE_DSN"), 6),
@@ -33,6 +36,7 @@ def main() -> None:
             ("external", 60.5, monitor.poll_external),
             ("reconcile", 60, monitor.reconcile),
             ("notify", 2, monitor.notify),
+            ("checks", 2, monitor.run_checks),
         ],
         alive,
     )

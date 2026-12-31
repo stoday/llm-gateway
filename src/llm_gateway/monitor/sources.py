@@ -6,8 +6,11 @@ import ssl
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlsplit
 
 import httpx
+
+METRIC = "serviceruntime.googleapis.com/api/request_count"
 
 
 class SourceError(Exception):
@@ -31,10 +34,36 @@ class GoogleConfig:
     inference_methods: tuple[str, ...]
     fx_to_usd_micro: dict[str, int]
     ca_file: str | None = None
+    # 資料集不在 US／EU 多區域時必填，否則 BigQuery 會回報找不到檢視表
+    bigquery_location: str | None = None
 
     @classmethod
-    def load(cls, data: dict) -> GoogleConfig:
+    def load(cls, data: dict, production: bool = False) -> GoogleConfig:
+        if production:
+            optional = {"ca_file", "bigquery_location"}
+            bad = sorted(
+                k
+                for k in cls.__dataclass_fields__.keys() - optional
+                if not data.get(k) or "CHANGE_ME" in str(data[k])
+            )
+            if bad:
+                raise ValueError(f"monitor config incomplete: {', '.join(bad)}")
         return cls(**(data | {"inference_methods": tuple(data["inference_methods"])}))
+
+    def public(self) -> dict:
+        """可顯示於管理介面的設定；不含權杖端點。"""
+        hosts = [urlsplit(u).hostname or "" for u in (self.monitoring_url, self.bigquery_url)]
+        return {
+            "provider": self.provider,
+            "project_id": self.project_id,
+            "query_project": self.query_project,
+            "billing_view": self.billing_view,
+            "billing_service_id": self.billing_service_id,
+            "bigquery_location": self.bigquery_location,
+            "inference_methods": list(self.inference_methods),
+            "currencies": sorted(self.fx_to_usd_micro),
+            "simulated": not all(h.endswith(".googleapis.com") for h in hosts),
+        }
 
 
 @dataclass(frozen=True)
@@ -82,7 +111,7 @@ class GoogleSource:
         """單次讀取一頁；有下一頁就標記不完整，不追加查詢。"""
         headers = self._headers()
         params = {
-            "filter": 'metric.type="serviceruntime.googleapis.com/api/request_count"'
+            "filter": f'metric.type="{METRIC}"'
             ' AND resource.type="consumed_api"'
             ' AND resource.labels.service="generativelanguage.googleapis.com"',
             "interval.startTime": start.isoformat(),
@@ -117,6 +146,40 @@ class GoogleSource:
         except (httpx.HTTPError, KeyError, ValueError, TypeError):
             raise SourceError("monitoring_unavailable", unknown=True) from None
 
+    def check(self, since: datetime) -> list[dict]:
+        """連線測試：只用不計費的操作（讀指標定義與 BigQuery dry run）。"""
+        steps = []
+
+        def step(name: str, fn) -> bool:
+            try:
+                fn()
+                steps.append({"step": name, "ok": True, "code": None})
+            except SourceError as exc:
+                steps.append({"step": name, "ok": False, "code": exc.code})
+            return steps[-1]["ok"]
+
+        def billing():
+            if not self.cfg.billing_view:
+                raise SourceError("not_configured")
+            self.estimate_bytes(since)
+
+        if step("identity", self._headers):
+            step("monitoring", self._metric_descriptor)
+            step("billing", billing)
+        else:
+            steps += [{"step": n, "ok": False, "code": "skipped"} for n in ("monitoring", "billing")]
+        return steps
+
+    def _metric_descriptor(self) -> None:
+        headers = self._headers()
+        url = f"{self.cfg.monitoring_url}/v3/projects/{self.cfg.project_id}/metricDescriptors/{METRIC}"
+        try:
+            self.http.get(url, headers=headers).raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise SourceError(f"http_{exc.response.status_code}") from None
+        except httpx.HTTPError:
+            raise SourceError("monitoring_unavailable") from None
+
     def _sql(self) -> str:
         # partition_time 由授權檢視表以 _PARTITIONTIME 別名提供。先在每列內加總 credits，避免 UNNEST 展開後重複累加 cost
         return (
@@ -145,6 +208,7 @@ class GoogleSource:
             ],
             "maxResults": 10_000,
             "timeoutMs": 10_000,
+            **({"location": self.cfg.bigquery_location} if self.cfg.bigquery_location else {}),
             **extra,
         }
         r = self.http.post(
@@ -158,6 +222,8 @@ class GoogleSource:
     def estimate_bytes(self, since: datetime) -> int:
         try:
             return int(self._query(since, dryRun=True)["totalBytesProcessed"])
+        except httpx.HTTPStatusError as exc:
+            raise SourceError(f"http_{exc.response.status_code}") from None
         except (httpx.HTTPError, KeyError, ValueError):
             raise SourceError("billing_unavailable") from None
 

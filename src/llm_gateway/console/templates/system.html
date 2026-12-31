@@ -10,12 +10,30 @@
 <div class="scroll"><table><thead><tr><th>硬上限</th><th class="num">全域</th><th class="num">供應商</th><th class="num">專案</th><th class="num">虛擬金鑰</th></tr></thead><tbody>
 {% for f in d.policy.global_limits %}<tr><td>{{ f|limit }}</td>{% for s in ("global_limits", "provider_limits", "project_limits", "credential_limits") %}<td class="num">{{ value(f, d.policy[s][f]) }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
 <p>核准模型：{% for m in d.policy.approved_models %}<code>{{ m.provider }}／{{ m.model_id }}</code> {% endfor %}</p>{% endif %}</section>
-<section class="card"><h2>元件心跳</h2>
-{% if d.heartbeats %}<div class="scroll"><table><thead><tr><th>元件</th><th>最後心跳</th><th>距今</th><th>政策版本</th><th>狀態</th></tr></thead><tbody>
+<section class="card"><h2>元件狀態</h2>
+{% if d.heartbeats %}<div class="scroll"><table><thead><tr><th>元件</th><th>最後回報時間</th><th>距今</th><th>政策版本</th><th>狀態</th></tr></thead><tbody>
 {% for h in d.heartbeats %}<tr><td>{{ {"monitor": "D 監控與對帳", "breaker": "E 斷路服務"}.get(h.component, h.component) }}</td><td>{{ h.at|time }}</td><td>{{ h.age_seconds }} 秒</td><td>{{ h.policy_version if h.policy_version is not none else "驗證失敗" }}</td>
 <td>{% if h.age_seconds > 60 %}{{ badge("failed", "失聯") }}{% elif h.policy_digest != d.policy_digest %}{{ badge("failed", "政策不一致") }}{% else %}{{ badge("ok", "正常") }}{% endif %}{% if h.detail.event_lag_seconds is defined %} 事件延遲 {{ h.detail.event_lag_seconds }} 秒{% endif %}</td></tr>{% endfor %}</tbody></table></div>
-{% else %}<p class="notice bad">尚未收到任何心跳。</p>{% endif %}
+{% else %}<p class="notice bad">尚未收到任何元件回報。</p>{% endif %}
 <p class="muted">主機 CPU、記憶體與磁碟使用量請於主機監控查看，本介面未取得主機權限。</p></section>
+{% if d.google %}{% set g = d.google %}<section class="card" id="google"><div class="head"><h2>GCP 與帳單</h2>
+{% if "operator" in user.roles %}<form method="post" action="/system/google-check">{{ csrf(user) }}<button class="quiet">測試連線</button></form>{% endif %}</div>
+{% if g.simulated %}<p class="notice warn">目前使用本機模擬的 Google 服務，並未連線到真正的 GCP。</p>{% endif %}
+<div class="scroll"><table><tbody>
+<tr><th scope="row">呼叫模型的 GCP 專案</th><td><code>{{ g.project_id }}</code></td></tr>
+<tr><th scope="row">執行帳單查詢的專案</th><td><code>{{ g.query_project }}</code></td></tr>
+<tr><th scope="row">帳單檢視表</th><td>{% if g.billing_view %}<code>{{ g.billing_view }}</code>{% else %}尚未設定{% endif %}{% if g.bigquery_location %}（{{ g.bigquery_location }}）{% endif %}</td></tr>
+<tr><th scope="row">帳單服務 ID</th><td>{% if g.billing_service_id %}<code>{{ g.billing_service_id }}</code>{% else %}尚未設定{% endif %}</td></tr>
+<tr><th scope="row">計入的呼叫方法</th><td>{% for m in g.inference_methods %}<code>{{ m }}</code> {% else %}尚未設定，無法偵測金鑰盜用{% endfor %}</td></tr>
+<tr><th scope="row">可換算幣別</th><td>{{ g.currencies|join("、") }}</td></tr>
+<tr><th scope="row">用量讀取（每分鐘）</th><td>{{ badge(g.external_status, g.external_status|external) }} 最後成功：{{ g.external_last_success|time if g.external_last_success else "尚無" }}{% if g.external_error %}<br>{{ g.external_error|source_error }}{% endif %}</td></tr>
+<tr><th scope="row">帳單查詢（每小時）</th><td>{% if g.billing_error %}{{ badge("failed", g.billing_error|source_error) }}{% elif g.billing_last_success %}{{ badge("ok", "正常") }}{% else %}等待首次查詢{% endif %} 最後成功：{{ g.billing_last_success|time if g.billing_last_success else "尚無" }}</td></tr>
+<tr><th scope="row">Google 最新匯出時間</th><td>{{ g.billing_export_time|time if g.billing_export_time else "尚無帳單資料" }}</td></tr>
+</tbody></table></div>
+<h3>最近一次連線測試</h3>
+{% if g.check and g.check.handled_at %}<ul>{% for x in g.check.result %}<li>{{ {"identity": "Google 身分", "monitoring": "Cloud Monitoring", "billing": "BigQuery 帳單檢視表"}[x.step] }}：{{ badge("ok" if x.ok else "failed", "正常" if x.ok else x.code|source_error) }}</li>{% endfor %}</ul><p class="muted">{{ g.check.requested_by }} 於 {{ g.check.created_at|time }} 測試。測試不會產生查詢費用。</p>
+{% elif g.check %}<p>測試執行中，請稍後重新整理。</p>{% else %}<p class="empty">尚未測試。</p>{% endif %}
+<p class="muted">此處僅供查看。設定只能由受控發布流程修改，避免管理帳號遭盜用時，監控被指向其他專案。</p></section>{% endif %}
 <section class="card"><h2>供應商設定</h2><div class="scroll"><table><thead><tr><th>供應商</th><th>版本</th><th>端點 ID</th><th>轉接器</th><th>驗證狀態</th></tr></thead><tbody>
 {% for p in d.profiles %}<tr><td>{{ p.provider }}</td><td>{{ p.version }}</td><td><code>{{ p.endpoint_id }}</code></td><td>{{ p.adapter_type }} v{{ p.adapter_version }}</td><td>{{ badge(p.verification, p.verification|state) }}</td></tr>{% endfor %}</tbody></table></div></section>
 {% if d.secrets %}<section class="card"><h2>上游金鑰版本</h2><p class="muted">只顯示版本與狀態，系統不會顯示金鑰內容。</p><div class="scroll"><table><thead><tr><th>識別碼</th><th>供應商</th><th>版本</th><th>狀態</th><th>匯入時間</th><th>操作</th></tr></thead><tbody>

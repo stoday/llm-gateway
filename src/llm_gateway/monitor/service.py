@@ -1,4 +1,4 @@
-"""D：獨立監控。消費結算事件、比對 Google 端用量、對帳、心跳與告警。只能要求收緊，不能解除停用。"""
+"""D：獨立監控。消費結算事件、比對 Google 端用量、對帳、定期回報與告警。只能要求收緊，不能解除停用。"""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ class ControlError(Exception):
 
 
 class ControlClient:
-    """D → C 的 mTLS 控制介面，僅心跳與收緊。"""
+    """D → C 的 mTLS 控制介面，僅定期回報與收緊。"""
 
     def __init__(self, url: str, ctx):
         self.http = httpx.Client(base_url=url, verify=ctx, timeout=5, trust_env=False)
@@ -78,9 +78,11 @@ class Monitor:
         self.billing_failures = 0
         self.excess_polls = 0
         self.external_status = "unverified"
+        self.external_error: str | None = None
+        self.billing_error: str | None = None
         self._registered: str | None = None
 
-    # ---- 心跳 ----
+    # ---- 定期回報 ----
     def _policy(self) -> tuple[SecurityPolicy, str]:
         policy, digest = self.policies.current()
         if digest != self._registered:
@@ -132,6 +134,8 @@ class Monitor:
                 "billing_last_success": last.get("billing_reconcile")
                 and last["billing_reconcile"].isoformat(),
                 "event_lag_seconds": round(lag_seconds, 1),
+                "google": self.cfg.public()
+                | {"external_error": self.external_error, "billing_error": self.billing_error},
             },
         )
 
@@ -231,7 +235,7 @@ class Monitor:
                 job, "unknown" if exc.unknown else "failed", None if exc.unknown else 0, 0, exc.code
             )
             self.external_failures += 1
-            self.external_status = "query_failed"
+            self.external_status, self.external_error = "query_failed", exc.code
             if self.external_failures >= 2:
                 self.control.alert(
                     "external_unverified",
@@ -242,7 +246,7 @@ class Monitor:
                 )
             return "query_failed"
         self.budget.settle(job, "done", series_cost(m, sample.series), sample.series)
-        self.external_failures = 0
+        self.external_failures, self.external_error = 0, None
         self.external_status = "ok" if sample.complete else "incomplete"
         return self._compare(policy, start, end, sample, now)
 
@@ -319,6 +323,9 @@ class Monitor:
                 "SELECT count(*) AS n FROM monitoring_jobs WHERE kind='billing_reconcile' AND created_at > %s",
                 (now - timedelta(minutes=60),),
             ).fetchone()["n"]
+        if not (self.cfg.billing_view and self.cfg.billing_service_id):
+            self.billing_error = "not_configured"  # 正式環境在啟動時即拒絕不完整的設定
+            return self._finish_request(request, "not_configured")
         if recent >= m.bigquery_jobs_per_hour:
             return "skipped_rate"
         since = self._since(policy, now, request)
@@ -356,7 +363,7 @@ class Monitor:
             self.budget.settle(job, "unknown", None, None, exc.code)
             return self._billing_failed(exc.code)
         self.budget.settle(job, "done", bytes_cost(m, billed), billed)
-        self.billing_failures = 0
+        self.billing_failures, self.billing_error = 0, None
         self._store(policy, since, now, rows)
         return self._finish_request(request, "done")
 
@@ -381,6 +388,7 @@ class Monitor:
 
     def _billing_failed(self, code: str) -> str:
         self.billing_failures += 1
+        self.billing_error = code
         log.event("monitor", "billing_failed", code=code)
         if self.billing_failures >= 2:
             self.control.alert(
@@ -469,6 +477,23 @@ class Monitor:
                 self.cfg.provider,
                 "部分對帳時窗無法驗證，請財務複核。",
             )
+
+    # ---- 連線測試 ----
+    def run_checks(self) -> int:
+        """執行管理介面登記的連線測試；只處理最新一筆，逾時未處理的一併結案。"""
+        with self.pool.connection() as conn:
+            rows = conn.execute(
+                "SELECT id FROM google_checks WHERE handled_at IS NULL ORDER BY created_at DESC"
+            ).fetchall()
+        if not rows:
+            return 0
+        steps = self.source.check(self.now() - timedelta(days=1))
+        with self.pool.connection() as conn:
+            conn.execute(
+                "UPDATE google_checks SET handled_at=%s, result=%s WHERE id = ANY(%s)",
+                (self.now(), Jsonb(steps), [r["id"] for r in rows]),
+            )
+        return len(rows)
 
     # ---- 通知 ----
     def notify(self) -> int:

@@ -140,7 +140,7 @@ def finished(stack, rid) -> dict:
 
 
 def external_ready(stack) -> None:
-    """等 D 完成第一次外部用量檢查並經心跳回報；未驗證前禁止放寬。"""
+    """等 D 完成第一次外部用量檢查並經定期回報送出；未驗證前禁止放寬。"""
     wait_for(
         lambda: sql(
             stack, "SELECT 1 FROM heartbeats WHERE component='monitor' AND (detail->>'external_ok')::boolean"

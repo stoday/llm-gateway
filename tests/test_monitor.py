@@ -1,6 +1,7 @@
 """獨立監控、對帳、監控預算與斷路（T08、T09、T14、T16、T26、T27、T28、T32 的服務層）。"""
 
 from collections import Counter
+from dataclasses import asdict, replace
 from datetime import timedelta
 from decimal import Decimal as D
 
@@ -61,6 +62,10 @@ class Source:
         if self.error:
             raise self.error
         return UsageSample({k: v for k, v in self.counts.items() if start <= k < end}, 2, self.complete)
+
+    def check(self, since):
+        self.calls["check"] += 1
+        return [{"step": "identity", "ok": True, "code": None}]
 
     def estimate_bytes(self, since):
         self.calls["dry"] += 1
@@ -502,3 +507,67 @@ def test_breaker_rejects_unapproved_key(env, brk):
     queue(env, "acme")
     brk.run_once()
     assert job(env)["state"] == "rejected" and brk.client.deletes == []
+
+
+# ---- GCP 設定與連線測試 ----
+def test_google_check_runs_once_and_is_restricted(env, mon):
+    op = env.user("operator", "operator")
+    for who in (
+        env.user("observer", "observer"),
+        env.user("manager", "project_admin"),
+        env.user("operator", "operator", projects=("research",)),
+    ):
+        with pytest.raises(GatewayError):
+            env.ctl.request_google_check(who)
+    assert mon.run_checks() == 0 and mon.source.calls["check"] == 0
+    env.ctl.request_google_check(op)
+    with pytest.raises(GatewayError) as e:
+        env.ctl.request_google_check(op)
+    assert e.value.code == "check_too_soon"
+    assert (mon.run_checks(), mon.run_checks(), mon.source.calls["check"]) == (1, 0, 1)
+    mon.heartbeat()
+    google = env.ctl.system(op)["google"]
+    assert google["check"]["result"][0]["ok"] and google["project_id"] == "proj"
+    env.tick(seconds=31, beat=False)
+    env.ctl.request_google_check(op)
+
+
+def test_google_settings_hidden_from_project_scoped_users(env, mon):
+    mon.heartbeat()
+    scoped = env.user("manager", "project_admin", projects=("research",))
+    d = env.ctl.system(scoped)
+    assert d["google"] is None
+    assert not any("google" in h["detail"] for h in d["heartbeats"])
+    assert "google" not in env.ctl.overview(scoped, None, None, 24)["monitor"]["detail"]
+
+
+def test_last_google_error_is_reported_and_cleared(env, mon):
+    op = env.user("operator", "operator")
+    mon.source.error = SourceError("http_403")
+    mon.poll_external()
+    mon.reconcile()
+    mon.heartbeat()
+    g = env.ctl.system(op)["google"]
+    assert (g["external_error"], g["billing_error"]) == ("http_403", "http_403")
+    mon.source.error = None
+    env.tick(minutes=61, beat=False)
+    mon.poll_external()
+    mon.reconcile()
+    mon.heartbeat()
+    g = env.ctl.system(op)["google"]
+    assert (g["external_error"], g["billing_error"]) == (None, None)
+
+
+def test_missing_billing_view_never_queries(env, mon):
+    mon.cfg = replace(mon.cfg, billing_view="")
+    assert mon.reconcile() == "not_configured" and mon.source.calls["bigquery"] == 0
+
+
+def test_production_rejects_incomplete_google_config():
+    data = asdict(Source.cfg) | {"monitoring_url": "https://m", "bigquery_url": "https://b", "token_url": "t"}
+    with pytest.raises(ValueError, match="inference_methods"):
+        GoogleConfig.load(data, production=True)
+    data["inference_methods"] = ["m"]
+    GoogleConfig.load(data, production=True)
+    with pytest.raises(ValueError, match="project_id"):
+        GoogleConfig.load(data | {"project_id": "CHANGE_ME_X"}, production=True)

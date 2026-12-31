@@ -259,3 +259,24 @@ def test_control_down_shows_unknown_not_zero(stack, login):
     finally:
         stack.start("authorization")
     assert page.goto("/").status == 200
+
+
+def test_gcp_section_is_read_only_and_testable(stack, login):
+    page = login("operator")
+    page.goto("/system")
+    card = page.locator("#google")
+    expect(card).to_contain_text("本機模擬的 Google 服務")
+    expect(card).to_contain_text("llm-gateway-dev.billing.gateway_view")
+    assert card.locator("input:not([type=hidden])").count() == 0
+    card.get_by_role("button", name="測試連線").click()
+    expect(page.get_by_role("status")).to_contain_text("已送出連線測試")
+    for _ in range(20):
+        page.goto("/system")
+        if page.locator("#google li").count() == 3:
+            break
+        page.wait_for_timeout(500)
+    assert page.locator("#google li .badge", has_text="正常").count() == 3
+    shot(page, "gcp-section")
+    other = login("manager")
+    other.goto("/system")
+    assert other.locator("#google").count() == 0

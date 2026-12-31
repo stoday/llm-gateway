@@ -63,7 +63,7 @@ def test_control_lost_midstream_stops_and_reconciles(stack, key):
 
 
 def test_t22_monitor_down_denies(stack, key):
-    """停止 D 後把心跳往前撥過 60 秒門檻，避免空等。"""
+    """停止 D 後把最後回報時間往前撥過 60 秒門檻，避免空等。"""
     before = calls(stack)
     stack.stop("monitor", kill=True)
     try:
