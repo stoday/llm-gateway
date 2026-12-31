@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}管理介面{% endblock %} · LLM Gateway</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">跳到主要內容</a>
+<header class="top">
+  <strong class="brand">LLM Gateway</strong>
+  {% if user %}
+  <nav aria-label="主要">
+    {% for href, name in pages %}<a href="{{ href }}"{% if path == href %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}
+  </nav>
+  <form method="post" action="/logout" class="who">
+    <span>{{ user.username }}<small>{% for r in user.roles %}{{ r|role }}{{ "、" if not loop.last }}{% endfor %}</small></span>
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <button class="quiet">登出</button>
+  </form>
+  {% endif %}
+</header>
+<main id="main">
+  {% if ok %}<p class="notice good" role="status">{{ ok }}</p>{% endif %}
+  {% block body %}{% endblock %}
+</main>
+</body>
+</html>

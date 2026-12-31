@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf, value %}
+{% block title %}確認額度變更{% endblock %}
+{% block body %}
+<section class="card">
+  <h1>確認額度變更</h1>
+  <p>影響範圍：{{ p.name }}（{{ p.id }}）的所有虛擬金鑰。</p>
+  <div class="scroll"><table><thead><tr><th>項目</th><th class="num">現值</th><th class="num">變更後</th><th class="num">硬上限</th><th class="num">變更後有效值</th></tr></thead><tbody>
+  {% for f in ("daily_microusd", "monthly_microusd", "requests_per_minute", "concurrency") %}
+  {% set over = new[f] is not none and new[f] > p.hard[f] %}
+  <tr><td>{{ f|limit }}</td><td class="num">{{ value(f, p.settings[f]) }}</td><td class="num">{{ value(f, new[f]) }}</td><td class="num">{{ value(f, p.hard[f]) }}</td>
+  <td class="num">{% if over %}<span class="badge bad">超出硬上限，將被拒絕</span>{% else %}<b>{{ value(f, p.hard[f] if new[f] is none else [new[f], p.hard[f]]|min) }}</b>{% endif %}</td></tr>{% endfor %}
+  <tr><td>可用模型</td><td>{{ value("a", p.settings.allowed_aliases) }}</td><td>{{ value("a", new.allowed_aliases) }}</td><td></td><td></td></tr>
+  </tbody></table></div>
+  {% if new.daily_microusd is not none and new.daily_microusd < p.used_today %}<p class="notice warn">新的每日額度低於今日已用加預留（{{ p.used_today|usd }}），生效後會阻擋新請求。</p>{% endif %}
+  <p>理由：{{ f.reason }}</p>
+  <form method="post" action="/projects/{{ p.id }}/quota" class="row">
+    {{ csrf(user) }}<input type="hidden" name="step" value="confirm">
+    {% for k in ("daily", "monthly", "rpm", "concurrency", "reason", "base", "idem") %}<input type="hidden" name="{{ k }}" value="{{ f[k] }}">{% endfor %}
+    {% for a in new.allowed_aliases %}<input type="hidden" name="aliases" value="{{ a }}">{% endfor %}
+    <button>送出變更</button> <a href="/projects">取消</a>
+  </form>
+</section>
+{% endblock %}

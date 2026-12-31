@@ -1,0 +1,306 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "gateway",
+  "version": "0.1.0"
+ },
+ "paths": {
+  "/healthz": {
+   "get": {
+    "summary": "Healthz",
+    "operationId": "healthz_healthz_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/models": {
+   "get": {
+    "summary": "Models",
+    "operationId": "models_v1_models_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/requests/{request_id}": {
+   "get": {
+    "summary": "Status",
+    "operationId": "status_v1_requests__request_id__get",
+    "parameters": [
+     {
+      "name": "request_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Request Id"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/chat/completions": {
+   "post": {
+    "summary": "Completions",
+    "operationId": "completions_v1_chat_completions_post",
+    "responses": {
+     "200": {
+      "description": "JSON；stream=true 時為 SSE",
+      "content": {
+       "application/json": {},
+       "text/event-stream": {}
+      }
+     },
+     "400": {
+      "description": "見錯誤代碼",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "見錯誤代碼",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "見錯誤代碼",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "見錯誤代碼",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "見錯誤代碼",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "見錯誤代碼",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "見錯誤代碼",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "見錯誤代碼",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "504": {
+      "description": "見錯誤代碼",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChatRequest"
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "virtualKey": {
+    "type": "http",
+    "scheme": "bearer"
+   }
+  },
+  "schemas": {
+   "ChatRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "model",
+     "messages"
+    ],
+    "properties": {
+     "model": {
+      "type": "string",
+      "description": "授權的模型別名"
+     },
+     "messages": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "role",
+        "content"
+       ],
+       "properties": {
+        "role": {
+         "enum": [
+          "system",
+          "user",
+          "assistant"
+         ]
+        },
+        "content": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "stream": {
+      "type": "boolean",
+      "default": false
+     },
+     "stream_options": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "include_usage": {
+        "type": "boolean"
+       }
+      }
+     },
+     "max_tokens": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "max_completion_tokens": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "與 max_tokens 擇一"
+     },
+     "n": {
+      "const": 1
+     },
+     "temperature": {
+      "type": "number",
+      "description": "僅限已驗證支援的模型"
+     }
+    }
+   },
+   "Error": {
+    "type": "object",
+    "properties": {
+     "error": {
+      "type": "object",
+      "required": [
+       "message",
+       "type",
+       "param",
+       "code"
+      ],
+      "properties": {
+       "message": {
+        "type": "string"
+       },
+       "type": {
+        "type": "string"
+       },
+       "code": {
+        "type": "string"
+       },
+       "param": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "security": [
+  {
+   "virtualKey": []
+  }
+ ]
+}

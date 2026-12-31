@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}虛擬金鑰已產生{% endblock %}
+{% block body %}
+<section class="card">
+  <h1>虛擬金鑰已產生</h1>
+  <p class="notice warn">請立即保存。離開此頁後無法再次查看，遺失時須重新核發。</p>
+  <p class="secret"><code id="secret">{{ k.virtual_key }}</code> <button type="button" data-copy="{{ k.virtual_key }}">複製</button></p>
+  <dl class="facts"><div><dt>公開 ID</dt><dd><code>{{ k.public_id }}</code></dd></div><div><dt>到期</dt><dd>{{ k.expires_at|time }}</dd></div>
+  {% if k.old_expires_at %}<div><dt>舊金鑰失效時間</dt><dd>{{ k.old_expires_at|time }}</dd></div>{% endif %}</dl>
+  <p><a class="button" href="/keys">已保存，回到清單</a></p>
+</section>
+{% endblock %}

@@ -1,0 +1,9 @@
+# 受控發布的端點清單。範本；上線前依實測填入並經覆核。
+endpoints:
+  gemini-openai-v1beta:
+    provider: gemini
+    url: https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
+kms:
+  base_url: https://cloudkms.googleapis.com
+  # 僅 B 的網段可連（見 firewall.sh）；VM 1 的服務帳號只授予指定 KMS 金鑰的解密權
+  token_url: http://169.254.169.254/computeMetadata/v1/instance/service-accounts/default/token

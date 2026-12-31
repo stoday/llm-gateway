@@ -1,0 +1,58 @@
+[project]
+name = "llm-gateway"
+version = "0.1.0"
+description = "企業 LLM Gateway：雙 VM、逐筆授權、一次性子程序、獨立監控"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn>=0.32",
+  "h11>=0.14",
+  "httpx>=0.27",
+  "psycopg[binary,pool]>=3.2",
+  "pydantic>=2.9",
+  "pyyaml>=6.0",
+  "cryptography>=43",
+  "jinja2>=3.1",
+  "python-multipart>=0.0.12",
+  "pyjwt[crypto]>=2.9",
+  "tzdata>=2024.2",
+]
+
+[project.scripts]
+llmgw = "llm_gateway.cli:main"
+llmgw-policy = "llm_gateway.policy_tool:main"
+llmgw-dev = "llm_gateway.devtools.stack:main"
+
+[dependency-groups]
+dev = [
+  "pytest>=8",
+  "pytest-xdist>=3.6",
+  "pixeltable-pgserver>=0.3",
+  "openai>=1.50",
+  "playwright>=1.48",
+  "ruff>=0.8",
+  "psutil>=6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/llm_gateway"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --basetemp=.dev/pytest"
+pythonpath = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+ignore = ["S101", "S603", "S607", "B008", "S104", "S310", "E501"]
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+"src/llm_gateway/devtools/*" = ["S"]

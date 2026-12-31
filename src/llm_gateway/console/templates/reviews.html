@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, csrf, value %}
+{% block title %}覆核與稽核{% endblock %}
+{% block body %}
+<h1>覆核與稽核</h1>
+{% macro diff(c) %}<table class="diff"><thead><tr><th>項目</th><th>變更前</th><th>變更後</th></tr></thead><tbody>
+{% if c.kind == "quota" %}{% for k in c.before if c.before[k] != c.payload[k] %}<tr><td>{{ k|limit }}</td><td>{{ value(k, c.before[k]) }}</td><td>{{ value(k, c.payload[k]) }}</td></tr>{% else %}<tr><td colspan="3">無差異</td></tr>{% endfor %}
+{% elif c.kind == "alias_switch" %}<tr><td>{{ c.payload.alias }}</td><td>v{{ c.before.current.version }} {{ c.before.current.model_id }}</td><td>v{{ c.before.next.version }} {{ c.before.next.model_id }}</td></tr>
+<tr><td>輸入費率</td><td>{{ c.before.current.input_microusd_per_m|usd }}</td><td>{{ c.before.next.input_microusd_per_m|usd }}</td></tr><tr><td>輸出費率</td><td>{{ c.before.current.output_microusd_per_m|usd }}</td><td>{{ c.before.next.output_microusd_per_m|usd }}</td></tr><tr><td>輸出上限</td><td>{{ c.before.current.max_output }}</td><td>{{ c.before.next.max_output }}</td></tr><tr><td>受影響專案</td><td colspan="2">{{ c.before.projects|join("、") or "無" }}</td></tr>
+{% elif c.kind == "lift_suspension" %}<tr><td>{{ c.before.scope_type|scope }} {{ c.before.scope_id }}</td><td>停用：{{ c.before.reason }}</td><td>恢復服務</td></tr>
+{% elif c.kind == "activate_secret" %}<tr><td>上游金鑰</td><td>{{ c.before.active.id if c.before.active else "無" }}</td><td>{{ c.payload.secret_id }}</td></tr>
+{% elif c.kind == "resolve_pending" %}<tr><td><code>{{ c.payload.request_id }}</code></td><td>待查，預留 {{ c.before.reserved_microusd|usd }}</td><td>輸入 {{ c.payload.usage.prompt_tokens }}，輸出 {{ c.payload.usage.billable_output_tokens }}</td></tr>{% endif %}
+</tbody></table>{% endmacro %}
+{% set pending = d.changes|selectattr("status", "equalto", "pending")|list %}
+<h2>待覆核（{{ pending|length }}）</h2>
+{% for c in pending %}<section class="card">
+  <h3>{{ c.kind|change }}{% if c.project_id %} · {{ c.project_id }}{% endif %}</h3><p class="muted">{{ c.requester }} 於 {{ c.created_at|time }} 申請。理由：{{ c.reason }}</p>{{ diff(c) }}
+  {% if c.requester == user.username %}<p class="muted">您是申請者，須由其他人覆核。</p>{% elif "reviewer" in user.roles %}
+  <form method="post" action="/reviews/{{ c.id }}" class="row">{{ csrf(user) }}<label>覆核意見<input name="note" maxlength="500" autocomplete="off"></label><button name="decision" value="approve">核准</button><button name="decision" value="reject" class="quiet">退回</button></form>{% endif %}
+</section>{% else %}<p class="empty">沒有待覆核的申請。</p>{% endfor %}
+<section class="card"><h2>已處理</h2>{% set old = d.changes|rejectattr("status", "equalto", "pending")|list %}
+{% if old %}<div class="scroll"><table><thead><tr><th>類型</th><th>專案</th><th>申請者</th><th>覆核者</th><th>結果</th><th>理由</th><th>變更內容</th></tr></thead><tbody>
+{% for c in old %}<tr><td>{{ c.kind|change }}</td><td>{{ c.project_id or "全域" }}</td><td>{{ c.requester }}<br><small>{{ c.created_at|time }}</small></td><td>{{ c.reviewer or "調降，免覆核" }}</td><td>{{ badge(c.status, c.status|state) }}</td><td>{{ c.reason }}</td><td><details><summary>檢視</summary>{{ diff(c) }}</details></td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="empty">尚無紀錄。</p>{% endif %}</section>
+<section class="card"><div class="head"><h2>稽核紀錄</h2><form method="get" class="filters"><label>專案<input name="project" value="{{ q.project or '' }}"></label><label>事件、金鑰或請求 ID<input name="target" value="{{ q.target or '' }}"></label><label>起<input type="datetime-local" name="since" value="{{ q.since or '' }}"></label><label>迄<input type="datetime-local" name="until" value="{{ q.until or '' }}"></label><button class="quiet">查詢</button></form></div>
+{% if log.entries %}<div class="scroll"><table><thead><tr><th>時間</th><th>操作者</th><th>動作</th><th>結果</th><th>專案</th><th>對象</th><th>理由／代碼</th></tr></thead><tbody>
+{% for a in log.entries %}<tr><td>{{ a.at|time }}</td><td>{{ a.actor }}</td><td>{{ a.action }}</td><td>{{ a.result }}</td><td>{{ a.project_id or "" }}</td><td><code>{{ a.target or a.request_id or "" }}</code></td><td>{{ a.reason or "" }}</td></tr>{% endfor %}</tbody></table></div><p class="muted">最多顯示最近 200 筆。</p>{% else %}<p class="empty">查無紀錄。</p>{% endif %}</section>
+{% endblock %}

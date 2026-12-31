@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, csrf, reason, value %}
+{% block title %}專案與模型{% endblock %}
+{% block body %}
+<h1>專案與模型</h1>
+<p class="muted">資料時間 {{ d.as_of|time }}，硬性政策版本 {{ d.policy_version }}。硬上限與來源 IP 規則在此唯讀，來源 IP 由獨立的網路管理流程變更。</p>
+{% set editor = "project_admin" in user.roles or "operator" in user.roles %}
+{% for p in d.projects %}
+<section class="card" id="{{ p.id }}">
+  <h2>{{ p.name }} <small>{{ p.id }}</small></h2>
+  <div class="scroll"><table>
+    <thead><tr><th>項目</th><th class="num">專案額度</th><th class="num">硬上限</th><th class="num">有效上限</th><th class="num">已用（含預留）</th></tr></thead>
+    <tbody>{% for f in ("daily_microusd", "monthly_microusd", "requests_per_minute", "concurrency") %}
+      <tr><td>{{ f|limit }}</td><td class="num">{{ value(f, p.settings[f]) }}</td><td class="num">{{ value(f, p.hard[f]) }}</td><td class="num"><b>{{ value(f, p.effective[f]) }}</b></td>
+      <td class="num">{% if f == "daily_microusd" %}{{ p.used_today|usd }}{% elif f == "monthly_microusd" %}{{ p.used_month|usd }}{% endif %}</td></tr>
+    {% endfor %}</tbody></table></div>
+  <p>可用模型：{% for a in p.settings.allowed_aliases %}<code>{{ a }}</code> {% else %}無{% endfor %}</p>
+  {% if editor %}
+  <details><summary>調整額度與模型</summary>
+  <form method="post" action="/projects/{{ p.id }}/quota" class="grid">
+    {{ csrf(user) }}<input type="hidden" name="base" value="{{ p.settings.version }}"><input type="hidden" name="idem" value="{{ new_idem() }}">
+    <label>每日金額（US$）<input name="daily" inputmode="decimal" value="{{ p.settings.daily_microusd|money_input }}"></label>
+    <label>每月金額（US$）<input name="monthly" inputmode="decimal" value="{{ p.settings.monthly_microusd|money_input }}"></label>
+    <label>每分鐘請求數<input name="rpm" inputmode="numeric" value="{{ p.settings.requests_per_minute if p.settings.requests_per_minute is not none }}"></label>
+    <label>並行數<input name="concurrency" inputmode="numeric" value="{{ p.settings.concurrency if p.settings.concurrency is not none }}"></label>
+    <fieldset><legend>可用模型</legend>{% for a in d.aliases|map(attribute="alias")|unique %}<label class="check"><input type="checkbox" name="aliases" value="{{ a }}"{% if a in p.settings.allowed_aliases %} checked{% endif %}>{{ a }}</label>{% endfor %}</fieldset>
+    {{ reason() }}
+    <p class="muted">欄位留白表示只受硬上限約束。調降立即生效，放寬須由第二人核准。</p>
+    <button>檢視變更</button>
+  </form></details>
+  {% endif %}
+</section>
+{% endfor %}
+<section class="card">
+  <h2>模型別名</h2>
+  <div class="scroll"><table><thead><tr><th>別名</th><th>版本</th><th>供應商／模型</th><th>轉接方式</th><th>相容性測試</th><th class="num">輸入費率</th><th class="num">輸出費率</th><th>狀態</th></tr></thead><tbody>
+  {% for a in d.aliases %}<tr>
+    <td><code>{{ a.alias }}</code> <button type="button" class="quiet small" data-copy="{{ a.alias }}">複製</button></td><td>{{ a.version }}</td><td>{{ a.provider }}<br><small>{{ a.model_id }}</small></td>
+    <td>{{ "OpenAI 相容" if a.adapter_type == "openai_compatible" else "原生" }} v{{ a.adapter_version }}</td><td>{{ badge(a.verification, a.verification|state) }}</td>
+    <td class="num">{{ a.input_microusd_per_m|usd }}</td><td class="num">{{ a.output_microusd_per_m|usd }}</td>
+    <td>{% if a.active %}{{ badge("active" if a.usable else "failed", "使用中" if a.usable else "使用中，但未就緒") }}{% elif a.usable and "*" in user.projects and editor %}
+      <details><summary>申請切換</summary><form method="post" action="/changes/alias_switch" class="stack">{{ csrf(user) }}
+      <input type="hidden" name="alias" value="{{ a.alias }}"><input type="hidden" name="version" value="{{ a.version }}"><input type="hidden" name="idem" value="{{ new_idem() }}">
+      <input type="hidden" name="base" value="{{ (d.aliases|selectattr('alias', 'equalto', a.alias)|selectattr('active')|first).version }}">{{ reason() }}<button>送出申請</button></form></details>
+      {% else %}未使用{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div><p class="muted">費率單位為每百萬 Token。</p>
+</section>
+<section class="card">
+  <h2>用戶端介接</h2>
+  <p>服務基底網址 <code>{{ public_url }}</code> <button type="button" class="quiet small" data-copy="{{ public_url }}">複製</button></p>
+<pre><code>import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="{{ public_url }}",
+    api_key=os.environ["GATEWAY_VIRTUAL_KEY"],  # 請填入核發的虛擬金鑰
+    max_retries=0,
+)
+r = client.chat.completions.create(
+    model="{{ (d.projects[0].settings.allowed_aliases or ['chat-standard'])[0] if d.projects else 'chat-standard' }}",
+    messages=[{"role": "user", "content": "你好"}],
+)
+print(r.choices[0].message.content)</code></pre>
+</section>
+{% endblock %}

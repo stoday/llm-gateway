@@ -1,0 +1,739 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "authorization-data",
+  "version": "0.1.0"
+ },
+ "paths": {
+  "/data/v1/health": {
+   "get": {
+    "summary": "Health",
+    "operationId": "health_data_v1_health_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  "/data/v1/routes": {
+   "get": {
+    "summary": "Routes",
+    "operationId": "routes_data_v1_routes_get",
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     }
+    }
+   }
+  },
+  "/data/v1/models": {
+   "post": {
+    "summary": "Models",
+    "operationId": "models_data_v1_models_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/KeyIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/data/v1/request-status": {
+   "post": {
+    "summary": "Status",
+    "operationId": "status_data_v1_request_status_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StatusIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/data/v1/authorize": {
+   "post": {
+    "summary": "Authorize",
+    "operationId": "authorize_data_v1_authorize_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AuthorizeIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/data/v1/redeem": {
+   "post": {
+    "summary": "Redeem",
+    "operationId": "redeem_data_v1_redeem_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RedeemIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/data/v1/presend": {
+   "post": {
+    "summary": "Presend",
+    "operationId": "presend_data_v1_presend_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PresendIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/data/v1/stream-check": {
+   "post": {
+    "summary": "Stream Check",
+    "operationId": "stream_check_data_v1_stream_check_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/StreamIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/data/v1/settle": {
+   "post": {
+    "summary": "Settle",
+    "operationId": "settle_data_v1_settle_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/SettleIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {}
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "AuthorizeIn": {
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "pattern": "^req_[0-9a-f]{32}$",
+      "title": "Request Id"
+     },
+     "virtual_key": {
+      "type": "string",
+      "maxLength": 256,
+      "title": "Virtual Key"
+     },
+     "idempotency_key": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 255,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Idempotency Key"
+     },
+     "alias": {
+      "type": "string",
+      "maxLength": 128,
+      "title": "Alias"
+     },
+     "alias_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Alias Version"
+     },
+     "provider": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Provider"
+     },
+     "profile_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Profile Version"
+     },
+     "endpoint_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Endpoint Id"
+     },
+     "adapter_type": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Adapter Type"
+     },
+     "adapter_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Adapter Version"
+     },
+     "model_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model Id"
+     },
+     "price_version": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Price Version"
+     },
+     "fingerprint": {
+      "anyOf": [
+       {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Fingerprint"
+     },
+     "input_token_bound": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Input Token Bound",
+      "default": 0
+     },
+     "max_output": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Max Output",
+      "default": 0
+     },
+     "cost_bound_microusd": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Cost Bound Microusd",
+      "default": 0
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "request_id",
+     "virtual_key",
+     "alias"
+    ],
+    "title": "AuthorizeIn"
+   },
+   "HTTPValidationError": {
+    "properties": {
+     "detail": {
+      "items": {
+       "$ref": "#/components/schemas/ValidationError"
+      },
+      "type": "array",
+      "title": "Detail"
+     }
+    },
+    "type": "object",
+    "title": "HTTPValidationError"
+   },
+   "KeyIn": {
+    "properties": {
+     "virtual_key": {
+      "type": "string",
+      "maxLength": 256,
+      "title": "Virtual Key"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "virtual_key"
+    ],
+    "title": "KeyIn"
+   },
+   "PresendIn": {
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "title": "Request Id"
+     },
+     "worker_instance": {
+      "type": "string",
+      "title": "Worker Instance"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "request_id",
+     "worker_instance"
+    ],
+    "title": "PresendIn"
+   },
+   "RedeemIn": {
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "title": "Request Id"
+     },
+     "ticket": {
+      "type": "string",
+      "maxLength": 128,
+      "title": "Ticket"
+     },
+     "alias": {
+      "type": "string",
+      "title": "Alias"
+     },
+     "alias_version": {
+      "type": "integer",
+      "title": "Alias Version"
+     },
+     "provider": {
+      "type": "string",
+      "title": "Provider"
+     },
+     "profile_version": {
+      "type": "integer",
+      "title": "Profile Version"
+     },
+     "endpoint_id": {
+      "type": "string",
+      "title": "Endpoint Id"
+     },
+     "adapter_type": {
+      "type": "string",
+      "title": "Adapter Type"
+     },
+     "adapter_version": {
+      "type": "integer",
+      "title": "Adapter Version"
+     },
+     "model_id": {
+      "type": "string",
+      "title": "Model Id"
+     },
+     "price_version": {
+      "type": "string",
+      "title": "Price Version"
+     },
+     "max_output": {
+      "type": "integer",
+      "title": "Max Output"
+     },
+     "fingerprint": {
+      "type": "string",
+      "title": "Fingerprint"
+     },
+     "worker_instance": {
+      "type": "string",
+      "maxLength": 64,
+      "title": "Worker Instance"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "request_id",
+     "ticket",
+     "alias",
+     "alias_version",
+     "provider",
+     "profile_version",
+     "endpoint_id",
+     "adapter_type",
+     "adapter_version",
+     "model_id",
+     "price_version",
+     "max_output",
+     "fingerprint",
+     "worker_instance"
+    ],
+    "title": "RedeemIn"
+   },
+   "SettleIn": {
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "title": "Request Id"
+     },
+     "outcome": {
+      "type": "string",
+      "pattern": "^(completed|not_sent|unknown)$",
+      "title": "Outcome"
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 64,
+      "title": "Reason"
+     },
+     "usage": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Usage"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "request_id",
+     "outcome",
+     "reason"
+    ],
+    "title": "SettleIn"
+   },
+   "StatusIn": {
+    "properties": {
+     "virtual_key": {
+      "type": "string",
+      "maxLength": 256,
+      "title": "Virtual Key"
+     },
+     "request_id": {
+      "type": "string",
+      "maxLength": 64,
+      "title": "Request Id"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "virtual_key",
+     "request_id"
+    ],
+    "title": "StatusIn"
+   },
+   "StreamIn": {
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "title": "Request Id"
+     },
+     "output_token_estimate": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Output Token Estimate"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "request_id",
+     "output_token_estimate"
+    ],
+    "title": "StreamIn"
+   },
+   "Usage": {
+    "properties": {
+     "prompt_tokens": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Prompt Tokens"
+     },
+     "completion_tokens": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Completion Tokens"
+     },
+     "total_tokens": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Total Tokens"
+     },
+     "cached_tokens": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Cached Tokens",
+      "default": 0
+     },
+     "billable_output_tokens": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Billable Output Tokens"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "prompt_tokens",
+     "completion_tokens",
+     "total_tokens",
+     "billable_output_tokens"
+    ],
+    "title": "Usage"
+   },
+   "ValidationError": {
+    "properties": {
+     "loc": {
+      "items": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer"
+        }
+       ]
+      },
+      "type": "array",
+      "title": "Location"
+     },
+     "msg": {
+      "type": "string",
+      "title": "Message"
+     },
+     "type": {
+      "type": "string",
+      "title": "Error Type"
+     },
+     "input": {
+      "title": "Input"
+     },
+     "ctx": {
+      "type": "object",
+      "title": "Context"
+     }
+    },
+    "type": "object",
+    "required": [
+     "loc",
+     "msg",
+     "type"
+    ],
+    "title": "ValidationError"
+   }
+  }
+ }
+}

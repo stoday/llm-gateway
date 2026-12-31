@@ -1,0 +1,5 @@
+# E 的核准撤銷清單（範本）。只有列在此處的金鑰可被撤銷。
+api_keys_url: https://apikeys.googleapis.com
+token_url: CHANGE_ME_E_TOKEN_ENDPOINT # E 專屬身分，僅授權撤銷指定專案的 API 金鑰
+approved_keys:
+  gemini-v1: projects/CHANGE_ME/locations/global/keys/CHANGE_ME

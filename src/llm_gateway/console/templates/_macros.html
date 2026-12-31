@@ -1,0 +1,4 @@
+{% macro badge(value, text) %}<span class="badge {{ value|tone }}">{{ text }}</span>{% endmacro %}
+{% macro csrf(user) %}<input type="hidden" name="csrf" value="{{ user.csrf }}">{% endmacro %}
+{% macro reason(label="理由", name="reason") %}<label>{{ label }}<input name="{{ name }}" required minlength="4" maxlength="500" autocomplete="off"></label>{% endmacro %}
+{% macro value(key, v) %}{% if v is none %}未另設{% elif key.endswith("_microusd") %}{{ v|usd }}{% elif v is iterable and v is not string %}{{ v|join("、") or "無" }}{% else %}{{ v }}{% endif %}{% endmacro %}

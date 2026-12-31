@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, csrf, reason %}
+{% block title %}虛擬金鑰{% endblock %}
+{% block body %}
+<div class="head"><h1>虛擬金鑰</h1>
+<form method="get" class="filters">
+  <label>專案<select name="project"><option value="">全部</option>{% for p in options.projects %}<option value="{{ p.id }}"{% if filters.project == p.id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></label>
+  <label>擁有者<input name="owner" value="{{ filters.owner or '' }}"></label>
+  <label>狀態<select name="status"><option value="">全部</option>{% for s in ("active", "suspended", "expired", "revoked") %}<option value="{{ s }}"{% if filters.status == s %} selected{% endif %}>{{ s|state }}</option>{% endfor %}</select></label>
+  <button class="quiet">搜尋</button>
+</form></div>
+{% if "project_admin" in user.roles %}
+<section class="card"><details{% if not d["keys"] %} open{% endif %}><summary>核發虛擬金鑰</summary>
+<form method="post" action="/keys" class="grid">{{ csrf(user) }}
+  <label>專案<select name="project_id" required>{% for p in options.projects %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></label>
+  <label>擁有者<input name="owner" required maxlength="128"></label>
+  <label>有效天數<input name="days" inputmode="numeric" value="90" required></label>
+  <label>每日金額上限（US$，可留白）<input name="daily" inputmode="decimal"></label>
+  <fieldset><legend>限制可用模型（不選則沿用專案設定）</legend>{% for a in options.aliases|map(attribute="alias")|unique %}<label class="check"><input type="checkbox" name="aliases" value="{{ a }}">{{ a }}</label>{% endfor %}</fieldset>
+  <button>核發</button>
+</form></details></section>
+{% endif %}
+<section class="card">
+{% if d["keys"] %}
+<div class="scroll"><table><thead><tr><th>公開 ID</th><th>專案</th><th>擁有者</th><th>狀態</th><th>到期</th><th>最近使用</th><th class="num">累計費用</th><th>操作</th></tr></thead><tbody>
+{% for k in d["keys"] %}<tr><td><code>{{ k.public_id }}</code></td><td>{{ k.project_id }}</td><td>{{ k.owner }}</td><td>{{ badge(k.status, k.status|state) }}</td><td>{{ k.expires_at|time }}</td><td>{{ k.last_used_at|time if k.last_used_at else "尚未使用" }}</td><td class="num">{{ k.spent|usd }}</td>
+<td>{% if k.status in ("active", "suspended") %}
+  {% if "project_admin" in user.roles %}<details><summary>輪替</summary><form method="post" action="/keys/{{ k.public_id }}/rotate" class="stack">{{ csrf(user) }}<label>舊金鑰保留時數（0–72）<input name="overlap" inputmode="numeric" value="24" required></label><button>產生新金鑰</button></form></details>{% endif %}
+  {% if "project_admin" in user.roles or "operator" in user.roles %}<details><summary>撤銷</summary><form method="post" action="/keys/{{ k.public_id }}/revoke" class="stack">{{ csrf(user) }}{{ reason() }}<button class="danger">永久撤銷</button></form></details>{% endif %}
+{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p class="empty">沒有符合條件的虛擬金鑰。</p>{% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, csrf, reason %}
+{% block title %}事件與止損{% endblock %}
+{% block body %}
+<h1>事件與止損</h1>
+<p class="muted">資料時間 {{ d.as_of|time }}。暫停只會阻擋經過 Gateway 的請求。若上游金鑰已外洩，必須撤銷並確認「已驗證失效」。</p>
+{% set op = "operator" in user.roles %}{% set all = "*" in user.projects %}
+{% if op %}
+<div class="cols">
+<section class="card"><h2>立即暫停</h2>
+<form method="post" action="/incidents/suspend" class="stack" data-confirm="確定要立即暫停所選目標？新請求會被拒絕，恢復須由兩人核准。">{{ csrf(user) }}
+  <label>目標<select name="target" required>
+    {% for p in options.projects %}<option value="project:{{ p.id }}">專案：{{ p.name }}</option>{% endfor %}
+    <option value="credential:">單一虛擬金鑰（填寫公開 ID）</option>
+    {% if all %}{% for a in options.aliases|map(attribute="alias")|unique %}<option value="model:{{ a }}">模型：{{ a }}</option>{% endfor %}
+    {% for p in system.profiles|map(attribute="provider")|unique %}<option value="provider:{{ p }}">供應商：{{ p }}</option>{% endfor %}<option value="global:*">全部付費推論</option>{% endif %}
+  </select></label>
+  <label>虛擬金鑰公開 ID（僅單一金鑰需要）<input name="credential" placeholder="vk_…" autocomplete="off"></label>
+  {{ reason() }}<button class="danger">立即暫停</button>
+</form></section>
+{% if all %}<section class="card"><h2>撤銷上游金鑰</h2>
+<p class="notice warn">撤銷後，所有使用該供應商的專案都會中斷，且此版本無法恢復。</p>
+<form method="post" action="/incidents/revoke" class="stack" data-confirm="確定要向 Google 撤銷此上游金鑰？此動作無法復原。">{{ csrf(user) }}
+  <label>上游金鑰版本<select name="secret_id" required>{% for s in system.secrets if s.status in ("active", "retired") %}<option value="{{ s.id }}">{{ s.id }}（{{ s.status|state }}）</option>{% endfor %}</select></label>
+  <p class="muted">共用專案：{{ options.projects|map(attribute="name")|join("、") }}</p>
+  {{ reason() }}
+  {% if user.local %}<label>重新輸入驗證碼<input name="totp" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>{% else %}<p class="muted">若登入已超過 5 分鐘，請先重新登入。</p>{% endif %}
+  <button class="danger">啟動撤銷</button>
+</form></section>{% endif %}
+</div>
+{% endif %}
+<section class="card"><h2>生效中的停用</h2>
+{% if d.suspensions %}<div class="scroll"><table><thead><tr><th>範圍</th><th>原因</th><th>來源</th><th>開始</th><th>狀態</th><th>操作</th></tr></thead><tbody>
+{% for s in d.suspensions %}<tr><td>{{ s.scope_type|scope }} {{ s.scope_id if s.scope_id != "*" }}</td><td>{{ s.reason }}</td><td>{{ s.source }}</td><td>{{ s.created_at|time }}</td><td>{{ badge("suspended", "入口已阻擋") }}</td>
+<td>{% if op or "project_admin" in user.roles %}<details><summary>申請復原</summary><form method="post" action="/changes/lift_suspension" class="stack">{{ csrf(user) }}<input type="hidden" name="suspension_id" value="{{ s.id }}"><input type="hidden" name="idem" value="{{ new_idem() }}">{{ reason() }}<button>送交覆核</button></form></details>{% endif %}</td></tr>{% endfor %}
+</tbody></table></div>{% else %}<p class="empty">目前沒有停用。</p>{% endif %}</section>
+<h2>事件</h2>
+{% for i in d.incidents %}
+<section class="card" id="{{ i.id }}">
+  <h3>{{ badge(i.severity, i.severity|severity) }} {{ i.summary }}</h3>
+  <p class="muted">{{ i.scope_type|scope }} {{ i.scope_id if i.scope_id != "*" }}　{{ i.status|state }}{% if i.owner %}（{{ i.owner }}）{% endif %}　觸發 {{ i.occurrences }} 次　規則 {{ i.type }}{% if i.request_id %}　請求 <code>{{ i.request_id }}</code>{% endif %}</p>
+  {% if i.jobs %}<ul>{% for j in i.jobs %}<li>上游金鑰 <code>{{ j.secret_id }}</code>：{{ badge("revocation_" ~ j.state, ("revocation_" ~ j.state)|state) }} {{ j.detail }}（{{ j.updated_at|time }}）</li>{% endfor %}</ul>{% endif %}
+  <details{% if i.status == "claimed" %} open{% endif %}><summary>處理歷程</summary><ol class="log">{% for e in i.events %}<li><time>{{ e.created_at|time }}</time> {{ e.actor }}　{{ e.action|action }}　{{ e.detail }}</li>{% endfor %}</ol></details>
+  {% if op and i.status != "closed" %}<form method="post" action="/incidents/{{ i.id }}" class="row">{{ csrf(user) }}
+    <label>備註<input name="note" maxlength="500" autocomplete="off"></label>
+    {% if i.status == "open" %}<button name="action" value="claim">認領</button>{% endif %}<button name="action" value="comment" class="quiet">加入備註</button><button name="action" value="close" class="quiet">結案</button></form>{% endif %}
+</section>
+{% else %}<p class="empty">沒有事件紀錄。</p>{% endfor %}
+{% endblock %}

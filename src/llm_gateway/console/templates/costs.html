@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, csrf, reason %}
+{% block title %}費用與對帳{% endblock %}
+{% block body %}
+<h1>費用與對帳</h1>
+<p class="muted">資料時間 {{ d.as_of|time }}（Asia/Taipei），幣別 USD。重新整理只讀取本機快照，不會查詢 Google。</p>
+<div class="cols">
+<section class="card"><h2>模型費用</h2>
+  <div class="scroll"><table><thead><tr><th>期間</th><th class="num">已結算估值</th><th class="num">未結清預留</th></tr></thead><tbody>
+  <tr><td>今日</td><td class="num">{{ d.model.day.settled|usd }}</td><td class="num">{{ d.model.day.reserved|usd }}</td></tr>
+  <tr><td>本月</td><td class="num">{{ d.model.month.settled|usd }}</td><td class="num">{{ d.model.month.reserved|usd }}</td></tr></tbody></table></div></section>
+<section class="card"><h2>監控成本</h2>
+  <div class="scroll"><table><thead><tr><th>期間</th><th class="num">已結算</th><th class="num">預留</th><th class="num">上限</th><th class="num">必要檢查保留</th></tr></thead><tbody>
+  {% for k, n in (("day", "今日"), ("month", "本月")) %}{% set b = d.monitoring[k] %}{% set cap = d.monitoring_limits[k] %}
+  <tr><td>{{ n }}</td><td class="num">{{ (b.settled if b else 0)|usd }}</td><td class="num">{{ (b.reserved if b else 0)|usd }}</td><td class="num">{{ cap|usd }}</td><td class="num">{{ (cap * d.monitoring_limits.reserve_pct // 100)|usd }}</td></tr>{% endfor %}</tbody></table></div>
+  {% set b = d.monitoring.month %}<p class="muted">本月時間序列 {{ b.series if b else 0 }}／{{ d.monitoring_limits.series }}，BigQuery {{ ((b.bigquery_bytes if b else 0) / 1048576)|round(1) }} MiB／{{ (d.monitoring_limits.bytes / 1073741824)|round|int }} GiB。</p></section>
+<section class="card"><h2>基礎設施</h2><p>VM、磁碟、備份與帳務匯出儲存屬固定費用，不在本系統計量，請查閱 Google Cloud 帳單。</p></section>
+</div>
+<section class="card">
+  <div class="head"><h2>每小時對帳</h2>
+  {% if "operator" in user.roles %}<form method="post" action="/costs/reconcile" class="filters">{{ csrf(user) }}<label>回補時數<input name="hours" inputmode="numeric" value="72" size="5"></label><button class="quiet">申請重跑</button></form>{% endif %}</div>
+  {% if d.reconciliation %}<div class="scroll"><table><thead><tr><th>時窗</th><th class="num">Gateway 估算</th><th class="num">Google 用量費用</th><th class="num">折抵</th><th class="num">差額</th><th>狀態</th><th>帳務匯出時間</th><th>版本</th></tr></thead><tbody>
+  {% for r in d.reconciliation %}<tr><td>{{ r.window_start|time }}</td><td class="num">{{ r.gateway_microusd|usd }}</td><td class="num">{{ r.external_microusd|usd }}</td><td class="num">{{ r.credits_microusd|usd }}</td><td class="num">{{ r.delta_microusd|usd }}</td><td>{{ badge(r.status, r.status|recon) }}{% if r.unmapped_skus %}<br><small>未映射：{{ r.unmapped_skus|join("、") }}</small>{% endif %}</td><td>{{ r.source_export_time|time }}</td><td>{{ r.version }}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="empty">尚無對帳結果。</p>{% endif %}
+</section>
+<section class="card"><h2>待對帳請求</h2>
+  {% if d.pending %}<div class="scroll"><table><thead><tr><th>請求 ID</th><th>專案</th><th>模型</th><th class="num">保留預留</th><th>原因</th><th>時間</th><th>操作</th></tr></thead><tbody>
+  {% for r in d.pending %}<tr><td><code>{{ r.request_id }}</code></td><td>{{ r.project_id }}</td><td>{{ r.alias }}</td><td class="num">{{ r.reserved_microusd|usd }}</td><td>{{ r.reason }}</td><td>{{ r.created_at|time }}</td>
+  <td>{% if "operator" in user.roles %}<details><summary>補登用量</summary><form method="post" action="/changes/resolve_pending" class="stack">{{ csrf(user) }}<input type="hidden" name="request_id" value="{{ r.request_id }}"><input type="hidden" name="idem" value="{{ new_idem() }}">
+  <label>輸入 Token<input name="prompt_tokens" inputmode="numeric" required></label><label>輸出 Token（含思考）<input name="output_tokens" inputmode="numeric" required></label>{{ reason("依據") }}<button>送交覆核</button></form></details>{% endif %}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="empty">沒有待對帳請求。</p>{% endif %}
+</section>
+<section class="card"><h2>Google 用量比對（每分鐘）</h2>
+  {% if d.external %}<div class="scroll"><table><thead><tr><th>時窗</th><th class="num">Google 請求數</th><th class="num">Gateway 送出數</th><th class="num">不明差額</th><th>狀態</th></tr></thead><tbody>
+  {% for r in d.external %}<tr><td>{{ r.window_start|time }}</td><td class="num">{{ r.external_count if r.external_count is not none else "無資料" }}</td><td class="num">{{ r.gateway_count }}</td><td class="num">{{ r.unexplained }}</td><td>{{ badge(r.status, r.status|external) }}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="empty">尚未取得 Google 用量資料。</p>{% endif %}
+</section>
+{% endblock %}

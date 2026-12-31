@@ -1,0 +1,224 @@
+# VM 2：安全控管。只發布 C 的資料介面（給 VM 1）與 F（給管理網段）。
+name: llmgw-vm2
+
+x-service: &service
+  image: ${LLMGW_IMAGE:?請填入已核准的映像摘要}
+  restart: on-failure:10
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: &logging
+    driver: json-file
+    options: {max-size: 10m, max-file: "5"}
+
+x-policy: &policy
+  GATEWAY_ENV: production
+  POLICY_PATH: /app/config/security_policy.yaml
+  POLICY_PUBLIC_KEY: /run/secrets/policy.pub
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:?請填入已核准的映像摘要}
+    restart: on-failure:10
+    user: "999:999"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      POSTGRES_USER: llmgw_owner
+      POSTGRES_DB: llmgw
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_owner_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --data-checksums
+    networks: [db_c, db_d, db_e]
+    volumes: ["/srv/llmgw/postgres:/var/lib/postgresql/data"]
+    tmpfs: ["/tmp:size=64m", "/var/run/postgresql:size=1m,uid=999,gid=999"]
+    shm_size: 128m
+    secrets: [pg_owner_password]
+    healthcheck:
+      test: [CMD, pg_isready, -U, llmgw_owner, -d, llmgw]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    cpus: 0.75
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 128
+    logging: *logging
+
+  authorization:
+    <<: *service
+    command: [python, -m, llm_gateway.authz]
+    user: "20001:20001"
+    environment:
+      <<: *policy
+      DATABASE_DSN_FILE: /run/secrets/authz_dsn
+      BIND_HOST: 0.0.0.0
+      DATA_PORT: "8443"
+      ADMIN_PORT: "8444"
+      DATA_TLS_CERT: /run/secrets/authorization-data.crt
+      DATA_TLS_KEY: /run/secrets/authorization-data.key
+      DATA_TLS_CA: /run/secrets/data-ca.crt
+      ADMIN_TLS_CERT: /run/secrets/authorization-admin.crt
+      ADMIN_TLS_KEY: /run/secrets/authorization-admin.key
+      ADMIN_TLS_CA: /run/secrets/admin-ca.crt
+      AUDIT_EXPORT_DIR: /audit
+      OIDC_ISSUER: ${OIDC_ISSUER:?}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?}
+      OIDC_JWKS_FILE: /app/config/oidc-jwks.json
+    # 8444 不發布到主機，僅容器網路內的 D、F 與 ops CLI 可達
+    ports: ["${VM2_PRIVATE_IP:?}:8443:8443"]
+    networks: [db_c, control, data]
+    volumes:
+      - ./config:/app/config:ro # root:root 0755；政策檔 0444
+      - /srv/llmgw/audit:/audit
+    secrets: [authz_dsn, policy.pub, authorization-data.crt, authorization-data.key, data-ca.crt, authorization-admin.crt, authorization-admin.key, admin-ca.crt]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck: &health
+      test: [CMD, python, /app/healthcheck.py, tcp, "8443"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    cpus: 0.75
+    mem_limit: 768m
+    memswap_limit: 768m
+    pids_limit: 128
+
+  monitoring:
+    <<: *service
+    command: [python, -m, llm_gateway.monitor]
+    user: "20002:20002"
+    environment:
+      <<: *policy
+      DATABASE_DSN_FILE: /run/secrets/monitor_dsn
+      MONITOR_CONFIG: /app/monitor/monitor.yaml
+      CONTROL_URL: https://authorization:8444
+      CONTROL_TLS_CERT: /run/secrets/monitor.crt
+      CONTROL_TLS_KEY: /run/secrets/monitor.key
+      CONTROL_TLS_CA: /run/secrets/admin-ca.crt
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:?請設定告警通道}
+      ALIVE_FILE: /tmp/alive
+    networks: [db_d, control, egress_d]
+    volumes:
+      - ./config:/app/config:ro
+      - ./monitor:/app/monitor:ro
+    tmpfs: ["/tmp:size=1m,uid=20002"]
+    secrets: [monitor_dsn, policy.pub, monitor.crt, monitor.key, admin-ca.crt]
+    depends_on:
+      authorization: {condition: service_healthy}
+    healthcheck: &alive
+      <<: *health
+      test: [CMD, python, /app/healthcheck.py, alive, /tmp/alive]
+    cpus: 0.25
+    mem_limit: 384m
+    memswap_limit: 384m
+    pids_limit: 64
+
+  circuit-breaker:
+    <<: *service
+    command: [python, -m, llm_gateway.breaker]
+    user: "20003:20003"
+    environment:
+      <<: *policy
+      DATABASE_DSN_FILE: /run/secrets/breaker_dsn
+      BREAKER_CONFIG: /app/breaker/breaker.yaml
+      ALIVE_FILE: /tmp/alive
+    networks: [db_e, egress_e]
+    volumes:
+      - ./config:/app/config:ro
+      - ./breaker:/app/breaker:ro
+    tmpfs: ["/tmp:size=1m,uid=20003"]
+    secrets: [breaker_dsn, policy.pub]
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck: *alive
+    cpus: 0.25
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 64
+
+  admin-console:
+    <<: *service
+    command: [python, -m, llm_gateway.console]
+    user: "20004:20004"
+    environment:
+      GATEWAY_ENV: production
+      BIND_HOST: 0.0.0.0
+      PORT: "8443"
+      TLS_CERT: /run/secrets/console-https.crt
+      TLS_KEY: /run/secrets/console-https.key
+      CONTROL_URL: https://authorization:8444
+      CONTROL_TLS_CERT: /run/secrets/console.crt
+      CONTROL_TLS_KEY: /run/secrets/console.key
+      CONTROL_TLS_CA: /run/secrets/admin-ca.crt
+      GATEWAY_PUBLIC_URL: ${GATEWAY_PUBLIC_URL:?例如 https://llm.example.internal/v1}
+      OIDC_AUTHORIZE_URL: ${OIDC_AUTHORIZE_URL:?}
+      OIDC_TOKEN_URL: ${OIDC_TOKEN_URL:?}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?}
+      OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:?}
+      OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
+    ports: ["${VM2_MGMT_IP:?}:443:8443"]
+    networks: [control, mgmt]
+    secrets: [console-https.crt, console-https.key, console.crt, console.key, admin-ca.crt, oidc_client_secret]
+    depends_on:
+      authorization: {condition: service_healthy}
+    healthcheck: *health
+    cpus: 0.25
+    mem_limit: 256m
+    memswap_limit: 256m
+    pids_limit: 64
+
+  # 一次性維運工作：docker compose --profile ops run --rm migrate
+  migrate:
+    <<: *service
+    profiles: [ops]
+    restart: "no"
+    command: [python, -m, llm_gateway.common.db]
+    user: "20005:20005"
+    environment:
+      DATABASE_OWNER_DSN_FILE: /run/secrets/owner_dsn
+      GW_AUTHZ_PASSWORD_FILE: /run/secrets/authz_password
+      GW_MONITOR_PASSWORD_FILE: /run/secrets/monitor_password
+      GW_BREAKER_PASSWORD_FILE: /run/secrets/breaker_password
+    networks: [db_c]
+    volumes: ["./catalog:/app/catalog:ro"]
+    secrets: [owner_dsn, authz_password, monitor_password, breaker_password]
+    mem_limit: 256m
+    pids_limit: 32
+
+networks:
+  data: {driver: bridge, ipam: {config: [{subnet: 172.31.1.0/24}]}}
+  mgmt: {driver: bridge, ipam: {config: [{subnet: 172.31.2.0/24}]}}
+  egress_d: {driver: bridge, ipam: {config: [{subnet: 172.31.3.0/24}]}}
+  egress_e: {driver: bridge, ipam: {config: [{subnet: 172.31.4.0/24}]}}
+  control: {internal: true}
+  db_c: {internal: true}
+  db_d: {internal: true}
+  db_e: {internal: true}
+
+secrets:
+  admin-ca.crt: {file: /etc/llmgw/secrets/admin-ca.crt}
+  authorization-admin.crt: {file: /etc/llmgw/secrets/authorization-admin.crt}
+  authorization-admin.key: {file: /etc/llmgw/secrets/authorization-admin.key}
+  authorization-data.crt: {file: /etc/llmgw/secrets/authorization-data.crt}
+  authorization-data.key: {file: /etc/llmgw/secrets/authorization-data.key}
+  authz_dsn: {file: /etc/llmgw/secrets/authz_dsn}
+  authz_password: {file: /etc/llmgw/secrets/authz_password}
+  breaker_dsn: {file: /etc/llmgw/secrets/breaker_dsn}
+  breaker_password: {file: /etc/llmgw/secrets/breaker_password}
+  console-https.crt: {file: /etc/llmgw/secrets/console-https.crt}
+  console-https.key: {file: /etc/llmgw/secrets/console-https.key}
+  console.crt: {file: /etc/llmgw/secrets/console.crt}
+  console.key: {file: /etc/llmgw/secrets/console.key}
+  data-ca.crt: {file: /etc/llmgw/secrets/data-ca.crt}
+  monitor.crt: {file: /etc/llmgw/secrets/monitor.crt}
+  monitor.key: {file: /etc/llmgw/secrets/monitor.key}
+  monitor_dsn: {file: /etc/llmgw/secrets/monitor_dsn}
+  monitor_password: {file: /etc/llmgw/secrets/monitor_password}
+  oidc_client_secret: {file: /etc/llmgw/secrets/oidc_client_secret}
+  owner_dsn: {file: /etc/llmgw/secrets/owner_dsn}
+  pg_owner_password: {file: /etc/llmgw/secrets/pg_owner_password}
+  policy.pub: {file: /etc/llmgw/secrets/policy.pub}

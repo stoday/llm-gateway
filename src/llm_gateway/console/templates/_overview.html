@@ -1,0 +1,64 @@
+{% from "_macros.html" import badge %}
+<div class="status {{ 'good' if d.paid_requests_allowed else 'bad' }}" role="status">
+  <div>
+    <strong>{{ "付費推論：允許" if d.paid_requests_allowed else "付費推論：已停止" }}</strong>
+    {% if d.problem %}<span>原因：{{ d.problem|problem }}</span>{% endif %}
+  </div>
+  <div class="meta">
+    資料時間 <time datetime="{{ d.as_of }}" data-asof>{{ d.as_of|time }}</time>（{{ d.timezone }}）<br>
+    範圍：{{ "全域" if d.scope == "global" else d.scope|join("、") }}，幣別 {{ d.currency }}
+  </div>
+</div>
+<p class="notice warn" data-stale hidden>資料已過期，以下數值可能不是目前狀態。</p>
+<section class="tiles" aria-label="今日摘要">
+  <div class="tile"><span>今日已結算</span><b>{{ d.totals.settled|usd }}</b></div>
+  <div class="tile"><span>執行中預留</span><b>{{ d.totals.reserved|usd }}</b></div>
+  <div class="tile"><span>待對帳預留</span><b>{{ d.totals.pending|usd }}</b></div>
+  <div class="tile"><span>今日可用餘額</span><b>{{ d.totals.remaining|usd if d.totals.remaining is not none else "依專案計算" }}</b></div>
+  <div class="tile"><span>今日請求</span><b>{{ d.totals.requests }}</b></div>
+  <div class="tile"><span>今日阻擋</span><b>{{ d.totals.denied }}</b></div>
+</section>
+<section class="card">
+  <h2>每小時花費（最近 {{ d.trend_hours }} 小時）</h2>
+  <p class="muted">依請求建立時間，已結算加未結清預留。</p>
+  {% if chart.top %}
+  <div class="chart" data-chart>
+    <span class="axis">{{ chart.top|usd }}</span>
+    <svg viewBox="0 0 {{ chart.width }} {{ chart.height + 22 }}" role="img" aria-label="每小時花費長條圖，最高 {{ chart.top|usd }}">
+      <line class="grid" x1="0" x2="{{ chart.width }}" y1="0.5" y2="0.5"/>
+      <line class="base" x1="0" x2="{{ chart.width }}" y1="{{ chart.height }}" y2="{{ chart.height }}"/>
+      {% for b in chart.bars %}
+      <g data-tip="{{ b.label }}　{{ b.amount|usd }}　{{ b.requests }} 筆">
+        <rect class="hit" x="{{ b.x }}" y="0" width="{{ b.w }}" height="{{ chart.height }}"/>
+        {% if b.path %}<path class="bar" d="{{ b.path }}"/>{% endif %}
+        {% if b.tick %}<text x="{{ b.x + b.w / 2 }}" y="{{ chart.height + 16 }}" text-anchor="middle">{{ b.tick }}</text>{% endif %}
+      </g>
+      {% endfor %}
+    </svg>
+    <div class="tip" hidden></div>
+  </div>
+  <details><summary>以表格檢視</summary>
+    <table><thead><tr><th>時間</th><th class="num">花費</th><th class="num">請求數</th></tr></thead><tbody>
+    {% for b in chart.bars if b.requests %}<tr><td>{{ b.label }}</td><td class="num">{{ b.amount|usd }}</td><td class="num">{{ b.requests }}</td></tr>{% endfor %}
+    </tbody></table></details>
+  {% else %}<p class="empty">此期間沒有請求。</p>{% endif %}
+</section>
+<section class="card">
+  <h2>待處理事件</h2>
+  {% if d.incidents %}
+  <div class="scroll"><table><thead><tr><th>嚴重度</th><th>內容</th><th>範圍</th><th>次數</th><th>最近更新</th></tr></thead><tbody>
+  {% for i in d.incidents %}<tr><td>{{ badge(i.severity, i.severity|severity) }}</td><td><a href="/incidents#{{ i.id }}">{{ i.summary }}</a></td><td>{{ i.scope_type|scope }} {{ i.scope_id if i.scope_id != "*" }}</td><td class="num">{{ i.occurrences }}</td><td>{{ i.updated_at|time }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="empty">目前沒有待處理事件。</p>{% endif %}
+</section>
+<section class="card">
+  <h2>外部監控</h2>
+  {% if d.monitor %}
+  <dl class="facts">
+    <div><dt>Google 用量檢查</dt><dd>{{ badge(d.monitor.detail.external_status, d.monitor.detail.external_status|external) }}</dd></div>
+    <div><dt>最後成功檢查</dt><dd>{{ d.monitor.detail.external_last_success|time }}</dd></div>
+    <div><dt>最後成功對帳</dt><dd>{{ d.monitor.detail.billing_last_success|time }}</dd></div>
+    <div><dt>監控心跳</dt><dd>{{ d.monitor.at|time }}</dd></div>
+  </dl>
+  {% else %}<p class="notice bad">尚未收到監控心跳。</p>{% endif %}
+</section>

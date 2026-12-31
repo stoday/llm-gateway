@@ -1,0 +1,49 @@
+# 合成的模型、費率與專案。費率不是任何供應商的實際報價。
+projects:
+  - {id: research, name: 研究專案}
+  - {id: support, name: 客服專案}
+prices:
+  - {version: std-2026-12, provider: gemini, model_id: synthetic-gemini-standard, input_microusd_per_m: 300000,
+     output_microusd_per_m: 2500000, cached_input_microusd_per_m: 75000, sku_ids: [SKU-IN, SKU-OUT],
+     effective_at: "2026-01-01T00:00:00+00:00"}
+  - {version: large-2026-12, provider: gemini, model_id: synthetic-gemini-large, input_microusd_per_m: 1250000,
+     output_microusd_per_m: 10000000, sku_ids: [SKU-L-IN, SKU-L-OUT], effective_at: "2026-01-01T00:00:00+00:00"}
+  - {version: acme-2026-12, provider: acme, model_id: synthetic-acme-1, input_microusd_per_m: 500000,
+     output_microusd_per_m: 1500000, effective_at: "2026-01-01T00:00:00+00:00"}
+provider_profiles:
+  - provider: gemini
+    version: 1
+    endpoint_id: gemini-openai-v1beta
+    adapter_version: 1
+    verification: verified
+    verification_report: synthetic-contract-tests
+    capabilities: {output_limit_field: max_tokens, stream: true, stream_usage: true, system_role: true, temperature: [0, 2]}
+  - provider: acme
+    version: 1
+    endpoint_id: acme-openai-v1
+    adapter_version: 1
+    verification: verified
+    verification_report: synthetic-contract-tests
+    capabilities: {output_limit_field: max_completion_tokens, stream: true, stream_usage: true, system_role: true}
+  - provider: acme
+    version: 2
+    endpoint_id: acme-openai-v1
+    adapter_version: 1
+    verification: unverified
+    capabilities: {output_limit_field: max_completion_tokens, stream: false}
+model_aliases:
+  - {alias: chat-standard, version: 1, provider: gemini, profile_version: 1, model_id: synthetic-gemini-standard,
+     default_max_output: 1024, max_output: 4096, reasoning_token_bound: 512, price_version: std-2026-12}
+  - {alias: chat-standard, version: 2, provider: gemini, profile_version: 1, model_id: synthetic-gemini-large,
+     default_max_output: 1024, max_output: 4096, reasoning_token_bound: 512, price_version: large-2026-12}
+  - {alias: chat-large, version: 1, provider: gemini, profile_version: 1, model_id: synthetic-gemini-large,
+     default_max_output: 1024, max_output: 4096, reasoning_token_bound: 512, price_version: large-2026-12}
+  - {alias: chat-second, version: 1, provider: acme, profile_version: 1, model_id: synthetic-acme-1,
+     default_max_output: 512, max_output: 2048, reasoning_token_bound: 0, price_version: acme-2026-12}
+  - {alias: chat-second, version: 2, provider: acme, profile_version: 2, model_id: synthetic-acme-1,
+     default_max_output: 512, max_output: 2048, reasoning_token_bound: 0, price_version: acme-2026-12}
+project_settings:
+  - {project_id: research, version: 1, allowed_aliases: [chat-standard, chat-second], daily_microusd: 10000000,
+     monthly_microusd: 100000000, requests_per_minute: 200, concurrency: 16}
+  - {project_id: support, version: 1, allowed_aliases: [chat-standard], daily_microusd: 5000000,
+     monthly_microusd: 50000000, requests_per_minute: 100, concurrency: 8}

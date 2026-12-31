@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}登入{% endblock %}
+{% block body %}
+<section class="card narrow">
+  <h1>登入管理介面</h1>
+  {% if error %}<p class="notice bad" role="alert">{{ error }}</p>{% endif %}
+  {% if oidc %}<p><a class="button" href="/login/sso">使用企業帳號登入</a></p>{% endif %}
+  {% if local %}
+  <form method="post" action="/login" class="stack">
+    <label>帳號<input name="username" required autocomplete="username" autofocus></label>
+    <label>密碼<input name="password" type="password" required autocomplete="current-password"></label>
+    <label>驗證碼<input name="totp" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
+    <button>登入</button>
+  </form>
+  {% endif %}
+  {% if not oidc and not local %}<p>尚未設定登入方式，請聯絡系統管理員。</p>{% endif %}
+</section>
+{% endblock %}

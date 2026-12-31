@@ -1,0 +1,72 @@
+# 開發用政策。金額單位為微美元（1 美元 = 1000000）。日期由啟動工具填入。
+schema_version: 1
+version: 1
+environment: development
+issued_at: "2026-01-01T00:00:00+00:00"
+expires_at: "2026-04-01T00:00:00+00:00"
+currency: USD
+timezone: Asia/Taipei
+request:
+  max_request_bytes: 1048576
+  max_input_tokens: 200000
+  max_output_tokens: 4096
+  max_cost_microusd: 500000
+  ticket_ttl_seconds: 15
+  total_timeout_seconds: 180
+global_limits: &wide
+  per_minute_microusd: 5000000
+  five_minute_microusd: 10000000
+  daily_microusd: 50000000
+  monthly_microusd: 500000000
+  requests_per_minute: 600
+  tokens_per_minute: 5000000
+  concurrency: 32
+provider_limits: *wide
+project_limits:
+  per_minute_microusd: 3000000
+  five_minute_microusd: 6000000
+  daily_microusd: 20000000
+  monthly_microusd: 200000000
+  requests_per_minute: 300
+  tokens_per_minute: 2000000
+  concurrency: 16
+credential_limits:
+  per_minute_microusd: 3000000
+  five_minute_microusd: 6000000
+  daily_microusd: 20000000
+  monthly_microusd: 200000000
+  requests_per_minute: 300
+  tokens_per_minute: 2000000
+  concurrency: 16
+project_overrides: {}
+approved_models:
+  - {provider: gemini, endpoint_id: gemini-openai-v1beta, model_id: synthetic-gemini-standard, max_output_tokens: 4096}
+  - {provider: gemini, endpoint_id: gemini-openai-v1beta, model_id: synthetic-gemini-large, max_output_tokens: 4096}
+  - {provider: acme, endpoint_id: acme-openai-v1, model_id: synthetic-acme-1, max_output_tokens: 2048}
+anomaly:
+  daily_notify_pct: 80
+  five_minute_suspend_pct: 30
+  event_lag_alert_seconds: 30
+  event_lag_deny_seconds: 60
+  heartbeat_deny_seconds: 60
+  auto_revoke_on_external_use: true
+  clock_skew_seconds: 60
+monitoring:
+  pricing_version: synthetic-2026-12
+  daily_microusd: 500000
+  monthly_microusd: 10000000
+  essential_reserve_pct: 20
+  notify_pct: 80
+  monitoring_reads_per_minute: 1
+  monitoring_series_per_month: 500000
+  monitoring_series_per_read: 10
+  monitoring_microusd_per_1000_series: 500
+  bigquery_jobs_per_hour: 1
+  bigquery_bytes_per_job: 134217728
+  bigquery_bytes_per_month: 53687091200
+  bigquery_microusd_per_tib: 6250000
+  max_retries: 3
+  external_freshness_seconds: 300
+  reconcile_tolerance_microusd: 1000000
+  reconcile_tolerance_pct: 5
+  reconcile_pending_hours: 24

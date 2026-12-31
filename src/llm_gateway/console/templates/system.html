@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, csrf, reason, value %}
+{% block title %}政策與系統{% endblock %}
+{% block body %}
+<h1>政策與系統</h1>
+<p class="muted">資料時間 {{ d.as_of|time }}。硬性政策只能經獨立簽署與發布流程變更。</p>
+<section class="card"><h2>硬性政策</h2>
+{% if d.policy_error %}<p class="notice bad" role="alert">{{ d.policy_error|problem }}。付費推論已停止。</p>{% else %}
+<dl class="facts"><div><dt>版本</dt><dd>{{ d.policy.version }}</dd></div><div><dt>簽章</dt><dd>{{ badge("verified", "驗證通過") }}</dd></div><div><dt>到期</dt><dd>{{ d.policy.expires_at|time }}</dd></div><div><dt>摘要</dt><dd><code>{{ d.policy_digest[:16] }}</code></dd></div></dl>
+<div class="scroll"><table><thead><tr><th>硬上限</th><th class="num">全域</th><th class="num">供應商</th><th class="num">專案</th><th class="num">虛擬金鑰</th></tr></thead><tbody>
+{% for f in d.policy.global_limits %}<tr><td>{{ f|limit }}</td>{% for s in ("global_limits", "provider_limits", "project_limits", "credential_limits") %}<td class="num">{{ value(f, d.policy[s][f]) }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+<p>核准模型：{% for m in d.policy.approved_models %}<code>{{ m.provider }}／{{ m.model_id }}</code> {% endfor %}</p>{% endif %}</section>
+<section class="card"><h2>元件心跳</h2>
+{% if d.heartbeats %}<div class="scroll"><table><thead><tr><th>元件</th><th>最後心跳</th><th>距今</th><th>政策版本</th><th>狀態</th></tr></thead><tbody>
+{% for h in d.heartbeats %}<tr><td>{{ {"monitor": "D 監控與對帳", "breaker": "E 斷路服務"}.get(h.component, h.component) }}</td><td>{{ h.at|time }}</td><td>{{ h.age_seconds }} 秒</td><td>{{ h.policy_version if h.policy_version is not none else "驗證失敗" }}</td>
+<td>{% if h.age_seconds > 60 %}{{ badge("failed", "失聯") }}{% elif h.policy_digest != d.policy_digest %}{{ badge("failed", "政策不一致") }}{% else %}{{ badge("ok", "正常") }}{% endif %}{% if h.detail.event_lag_seconds is defined %} 事件延遲 {{ h.detail.event_lag_seconds }} 秒{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<p class="notice bad">尚未收到任何心跳。</p>{% endif %}
+<p class="muted">主機 CPU、記憶體與磁碟使用量請於主機監控查看，本介面未取得主機權限。</p></section>
+<section class="card"><h2>供應商設定</h2><div class="scroll"><table><thead><tr><th>供應商</th><th>版本</th><th>端點 ID</th><th>轉接器</th><th>驗證狀態</th></tr></thead><tbody>
+{% for p in d.profiles %}<tr><td>{{ p.provider }}</td><td>{{ p.version }}</td><td><code>{{ p.endpoint_id }}</code></td><td>{{ p.adapter_type }} v{{ p.adapter_version }}</td><td>{{ badge(p.verification, p.verification|state) }}</td></tr>{% endfor %}</tbody></table></div></section>
+{% if d.secrets %}<section class="card"><h2>上游金鑰版本</h2><p class="muted">只顯示版本與狀態，系統不會顯示金鑰內容。</p><div class="scroll"><table><thead><tr><th>識別碼</th><th>供應商</th><th>版本</th><th>狀態</th><th>匯入時間</th><th>操作</th></tr></thead><tbody>
+{% for s in d.secrets %}<tr><td><code>{{ s.id }}</code></td><td>{{ s.provider }}</td><td>{{ s.version }}</td><td>{{ badge(s.status, s.status|state) }}</td><td>{{ s.created_at|time }}</td>
+<td>{% if s.status in ("staged", "retired") and "operator" in user.roles %}<details><summary>申請切換至此版本</summary><form method="post" action="/changes/activate_secret" class="stack">{{ csrf(user) }}<input type="hidden" name="secret_id" value="{{ s.id }}"><input type="hidden" name="idem" value="{{ new_idem() }}">{{ reason() }}<button>送交覆核</button></form></details>{% endif %}</td></tr>{% endfor %}</tbody></table></div></section>{% endif %}
+{% endblock %}

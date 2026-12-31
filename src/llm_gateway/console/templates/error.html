@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}無法完成{% endblock %}
+{% block body %}
+<section class="card narrow">
+  <h1>{{ "結果待確認" if exc.code == "result_unknown" else "無法完成操作" }}</h1>
+  <p class="notice bad" role="alert">{{ exc.message }}</p>
+  <p class="muted">錯誤代碼：{{ exc.code }}</p>
+  <p><a class="button" href="/">回到總覽</a></p>
+</section>
+{% endblock %}
