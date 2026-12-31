@@ -147,6 +147,68 @@ llmgw --help
 
 VM 2 停機時無法自動撤銷，請直接到 Google Cloud 主控台處理。
 
+## 硬碟、快照或備份外洩
+
+適用於 VM 磁碟、磁碟快照、`/etc/llmgw/secrets` 或資料庫備份被複製。**若不能排除主機在執行中遭入侵，先依上一節撤銷上游金鑰**，因為執行中的 VM 可以使用自己的身分呼叫 KMS。
+
+### 要更換什麼
+
+| 外洩位置 | 內容 | 處理 |
+|---|---|---|
+| VM 1 | `credential-proxy.key` | **必換**，連同 data-ca 一起重建 |
+| VM 1 | `entry.key`（對外 HTTPS） | **必換**，並向簽發單位撤銷舊憑證 |
+| VM 2 | `pg_owner_password`、`owner_dsn` | **必換** |
+| VM 2 | `authz_password`、`monitor_password`、`breaker_password` 與對應的 `*_dsn` | **必換** |
+| VM 2 | `authorization-data.key` | **必換**，連同 data-ca 一起重建 |
+| VM 2 | `authorization-admin.key`、`monitor.key`、`console.key`，以及 `cli` 憑證的私鑰 | **必換**，連同 admin-ca 一起重建 |
+| VM 2 | `console-https.key` | **必換**，並向簽發單位撤銷舊憑證 |
+| VM 2 | `oidc_client_secret` | **必換**，在身分提供者重新產生並停用舊值 |
+| VM 2 | `.env` 的 `ALERT_WEBHOOK_URL` | 網址本身含權杖時**必換** |
+| 資料庫或備份 | 本機帳號的 TOTP 種子（明文）與密碼雜湊 | 有使用本機帳號時**必換** |
+| 資料庫或備份 | 上游金鑰密文 | 沒有 KMS 權限無法解開。先查 KMS 的解密紀錄，有不明的解密，或無法確認時就輪替。Google 預設不記錄解密，須**事先**啟用 Cloud KMS 的資料存取稽核紀錄 |
+
+不需更換：虛擬金鑰（只存 256 位元亂數的摘要）、登入工作階段（只存摘要且短時間失效）、`policy.pub`，以及 `monitor.yaml`、`breaker.yaml`、`endpoints.yaml`（不含秘密，但會透露專案與資源名稱）。
+
+政策簽署私鑰與 CA 私鑰不應放在兩台 VM。若它們也外洩，須重建 CA；簽署金鑰則重新執行 `llmgw-policy keygen`，更換 `policy.pub`，並以更高的 `version` 重新簽署政策。
+
+資料庫不存對話內容，但含使用者名稱、專案、用量與稽核紀錄，請依公司的資料外洩規定通報。
+
+### 更換步驟
+
+更換期間付費請求會中斷，請安排在同一個維護時段內完成。
+
+1. **阻斷來源**：保留證據，移除不明的快照與存取權限，並查看 Google Cloud 稽核紀錄，確認外洩範圍與時間。
+2. **停止入口**：在 VM 1 執行 `docker compose down`。
+3. **更換資料庫擁有者密碼**：在 VM 2 執行下列指令，新密碼只會以隱藏方式輸入。完成後更新 `pg_owner_password` 與 `owner_dsn`。只改檔案不會生效，因為前者只在資料庫首次建立時使用。
+
+   ```bash
+   docker compose exec postgres psql -U llmgw_owner -d llmgw -c '\password llmgw_owner'
+   ```
+
+4. **更換服務的資料庫密碼**：更新三個 `*_password` 與對應的 `*_dsn`，再執行遷移工作。即使沒有新的遷移，它也會套用新密碼。
+
+   ```bash
+   docker compose --profile ops run --rm migrate
+   ```
+
+5. **重建兩個私有 CA 與所有服務憑證**：依「憑證與檔案」一節重新簽發，並替換兩台 VM 上的 `data-ca.crt`、`admin-ca.crt`。**只重發服務憑證不夠**：系統不檢查撤銷清單，舊 CA 仍受信任時，外洩的憑證到期前都能使用。
+6. **更換其餘秘密**：對外 HTTPS 憑證、SSO 密鑰與告警網址。新檔案維持 `0400` 及原本的擁有者。
+7. **處理本機帳號**：目前沒有重設指令。以資料庫擁有者身分停用帳號，或更新 `password_hash` 與 `totp_secret`。
+
+   ```sql
+   UPDATE users SET disabled = true WHERE totp_secret IS NOT NULL;
+   ```
+
+8. **重建容器**：先在 VM 2，再到 VM 1 執行 `docker compose up -d --force-recreate`。
+9. **確認結果**：
+   - `llmgw status` 顯示付費推論允許，且介面「政策與系統」的 D、E 狀態正常。
+   - 用舊的 `cli` 憑證連線會被拒絕。
+   - 用舊的資料庫密碼登入會失敗。
+   - 查看稽核紀錄，確認外洩期間沒有不明的金鑰核發、額度變更或核准。
+10. **清理**：刪除含有舊秘密的檔案與不再需要的快照。舊備份要保留時，須限制存取；日後還原會一併還原本機帳號的舊密碼雜湊與 TOTP 種子，須重做步驟 7。
+
+本機 `up --gcp` 環境的 `.dev/gcp/` 外洩時，請**直接到 Google Cloud 刪除該測試金鑰**，因為它的 KMS 是模擬的，金鑰可被還原。
+
 ## 常見狀況
 
 | 現象或錯誤代碼 | 處理 |
